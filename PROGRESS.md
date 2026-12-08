@@ -51,6 +51,5 @@ The audit findings became the prioritized list in `TODO.md`.
 - No linter is configured (no ESLint config, no `lint` script).
 
 **Questions for the owner.**
-- Is `main` the default branch? The workflow runs on pushes to `main` and on all PRs.
 - Should CI also run the field e2e tests against a seeded server (start `next start`, create setup codes, run the field tests)? It's more setup, and it would depend on the seed script, which is TODO item 5.
 - Do you want a linter (ESLint with the Next config) added as a separate TODO item?
