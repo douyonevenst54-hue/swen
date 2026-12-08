@@ -170,3 +170,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); out
   .labels { grid-template-columns: repeat(4, 1fr); }
   .wristbands { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Billing */
+.inline-form { display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end; }
+.inline-form input { width: 7rem; text-align: right; }
+.btn-sm { padding: 4px 10px; font-size: 0.85rem; }
+.text-high { color: var(--high, #b3261e); font-weight: 700; }

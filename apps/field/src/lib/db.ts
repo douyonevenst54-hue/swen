@@ -6,7 +6,7 @@
  * (needs a person to look at it; see Settings).
  */
 import Dexie, { type EntityTable } from "dexie";
-import type { Equipment, Escalation, Item, Observation, Patient, StockMovement, Visit } from "@swen/core";
+import type { CashClosing, Charge, Equipment, Escalation, Item, Observation, Patient, Payment, ServicePrice, StockMovement, Visit } from "@swen/core";
 
 export type Dirty = 0 | 1 | 2;
 
@@ -53,6 +53,9 @@ export interface PatientRow {
 
 export type ObservationRow = Observation & { dirty: Dirty };
 export type VisitRow = Visit & { dirty: Dirty };
+export type ChargeRow = Charge & { dirty: Dirty };
+export type PaymentRow = Payment & { dirty: Dirty };
+export type ClosingRow = CashClosing & { dirty: Dirty };
 export type EscalationRow = Escalation & { dirty: Dirty };
 export type ItemRow = Item & { dirty: Dirty };
 export type MovementRow = StockMovement & { dirty: Dirty };
@@ -60,7 +63,7 @@ export type EquipmentRow = Equipment;
 
 export interface RejectedRow {
   id: string;
-  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements";
+  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements" | "charges" | "payments" | "closings";
   reason: string;
   at: string;
 }
@@ -80,6 +83,10 @@ export class SwenDb extends Dexie {
   rejected!: EntityTable<RejectedRow, "id">;
   equipment!: EntityTable<EquipmentRow, "id">;
   visits!: EntityTable<VisitRow, "id">;
+  prices!: EntityTable<ServicePrice, "id">;
+  charges!: EntityTable<ChargeRow, "id">;
+  payments!: EntityTable<PaymentRow, "id">;
+  closings!: EntityTable<ClosingRow, "id">;
 
   constructor(name = "swen") {
     super(name);
@@ -96,6 +103,13 @@ export class SwenDb extends Dexie {
     this.version(2).stores({ equipment: "id, &code" });
     // v3: visits (appointments, queue, stays).
     this.version(3).stores({ visits: "id, patientId, status, arrivedAt, dirty, updatedAt" });
+    // v4: billing (price list, bill lines, payments, cash closings).
+    this.version(4).stores({
+      prices: "id, &code, category",
+      charges: "id, patientId, visitId, dirty, createdAt",
+      payments: "id, patientId, dirty, createdAt, createdBy",
+      closings: "id, createdBy, createdAt, dirty",
+    });
   }
 }
 
@@ -149,6 +163,8 @@ export interface MetaTypes {
   sessions: Record<string, { sealed: Sealed; expiresAt: string }>;
   lockouts: Record<string, LocalLockout>;
   revoked: boolean;
+  /** Last receipt number this tablet issued. */
+  receiptCounter: number;
 }
 
 export async function getMeta<K extends keyof MetaTypes>(key: K, db: SwenDb = localDb()): Promise<MetaTypes[K] | undefined> {

@@ -16,7 +16,7 @@ const isoDateTime = z.string().datetime({ offset: true });
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const optNum = z.number().finite().nullable().optional();
 
-export const Role = z.enum(["nurse", "doctor", "pharmacy", "supervisor", "reception"]);
+export const Role = z.enum(["nurse", "doctor", "pharmacy", "supervisor", "reception", "cashier"]);
 export type Role = z.infer<typeof Role>;
 
 export const Sex = z.enum(["F", "M", "U"]);
@@ -126,6 +126,90 @@ export const VisitSchema = z.object({
 });
 export type Visit = z.infer<typeof VisitSchema>;
 
+// ---- Billing ----------------------------------------------------------------------
+// Amounts are integers in centimes (1 HTG = 100 centimes): no rounding errors.
+
+const money = z.number().int().min(-100_000_000).max(100_000_000);
+
+export const PriceCategory = z.enum(["consultation", "lab", "imaging", "procedure", "bed", "medicine", "supply", "other"]);
+export type PriceCategory = z.infer<typeof PriceCategory>;
+
+/** One line of the facility's price list. Managed on the dashboard; tablets only read it. */
+export const ServicePriceSchema = z.object({
+  id: uuid,
+  code: z.string().min(1).max(30),
+  name: z.string().min(1).max(120),
+  category: PriceCategory,
+  price: z.number().int().min(0).max(100_000_000),
+  active: z.boolean(),
+  updatedAt: isoDateTime,
+});
+export type ServicePrice = z.infer<typeof ServicePriceSchema>;
+
+export const ChargeSource = z.enum(["checkin", "pharmacy", "manual"]);
+
+/**
+ * One line on a patient's bill. Append-only: a line is cancelled by a new line
+ * with voidsId set, the opposite amount and a reason.
+ */
+export const ChargeSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  priceId: uuid.nullable().optional(),
+  itemId: uuid.nullable().optional(),
+  code: z.string().min(1).max(30),
+  description: z.string().min(1).max(160),
+  quantity: z.number().int().min(-1000).max(1000),
+  unitPrice: z.number().int().min(0).max(100_000_000),
+  amount: money,
+  source: ChargeSource,
+  voidsId: uuid.nullable().optional(),
+  reason: z.string().max(300).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type Charge = z.infer<typeof ChargeSchema>;
+
+export const PaymentMethod = z.enum(["cash", "moncash", "natcash", "card", "transfer", "waiver"]);
+export type PaymentMethod = z.infer<typeof PaymentMethod>;
+
+/**
+ * Money received (or a fee waived). Append-only: a payment is cancelled by a
+ * new record with voidsId set, the opposite amount and a reason.
+ */
+export const PaymentSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  amount: money,
+  method: PaymentMethod,
+  /** Mobile-money or bank transaction number. */
+  reference: z.string().max(80).nullable().optional(),
+  /** Printed on the receipt; made on the tablet from its own series. */
+  receiptNo: z.string().min(1).max(30),
+  voidsId: uuid.nullable().optional(),
+  reason: z.string().max(300).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type Payment = z.infer<typeof PaymentSchema>;
+
+/** A cashier's end-of-day count. Append-only. */
+export const CashClosingSchema = z.object({
+  id: uuid,
+  from: isoDateTime,
+  to: isoDateTime,
+  /** What Swen recorded, per payment method, in centimes. */
+  expected: z.partialRecord(PaymentMethod, money),
+  /** Cash actually counted in the drawer, in centimes. */
+  countedCash: money,
+  note: z.string().max(500).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type CashClosing = z.infer<typeof CashClosingSchema>;
+
 export const EquipmentSchema = z.object({
   id: uuid,
   code: z.string().min(1).max(64),
@@ -168,6 +252,8 @@ export const ItemSchema = z.object({
   category: z.string().max(60).nullable().optional(),
   minStock: z.number().int().min(0),
   active: z.boolean().default(true),
+  /** Price per unit in centimes (1 HTG = 100), when the item is billed to patients. */
+  price: z.number().int().min(0).max(100_000_000).nullable().optional(),
   updatedAt: isoDateTime,
 });
 export type Item = z.infer<typeof ItemSchema>;
@@ -220,6 +306,9 @@ export const PushRequestSchema = z.object({
   escalations: z.array(EscalationSchema).max(PUSH_BATCH_LIMIT).default([]),
   items: z.array(ItemSchema).max(PUSH_BATCH_LIMIT).default([]),
   movements: z.array(StockMovementSchema).max(PUSH_BATCH_LIMIT).default([]),
+  charges: z.array(ChargeSchema).max(PUSH_BATCH_LIMIT).default([]),
+  payments: z.array(PaymentSchema).max(PUSH_BATCH_LIMIT).default([]),
+  closings: z.array(CashClosingSchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
 
@@ -238,6 +327,10 @@ export interface PushResponse {
 export type RejectReason =
   | "unknown_patient"
   | "unknown_visit"
+  | "unknown_charge"
+  | "unknown_payment"
+  | "bad_void"
+  | "unknown_price"
   | "unknown_observation"
   | "unknown_item"
   | "unknown_staff"
@@ -245,7 +338,7 @@ export type RejectReason =
   | "duplicate_code"
   | "invalid";
 
-export const RETRYABLE_REASONS: ReadonlySet<RejectReason> = new Set(["unknown_patient", "unknown_observation", "unknown_item", "unknown_visit"]);
+export const RETRYABLE_REASONS: ReadonlySet<RejectReason> = new Set(["unknown_patient", "unknown_observation", "unknown_item", "unknown_visit", "unknown_charge", "unknown_payment"]);
 
 export interface PullResponse {
   cursor: string;
@@ -260,6 +353,10 @@ export interface PullResponse {
     escalations: Escalation[];
     items: Item[];
     movements: StockMovement[];
+    prices?: ServicePrice[];
+    charges?: Charge[];
+    payments?: Payment[];
+    closings?: CashClosing[];
     equipment: Equipment[];
   };
 }

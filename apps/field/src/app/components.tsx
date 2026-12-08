@@ -1,7 +1,8 @@
 import { describeMews, type MewsConfig, type MewsLevel, type MewsResult } from "@swen/core";
 import type { ReactNode } from "react";
 import { back, go } from "./router";
-import { useApp } from "./store";
+import { canHandleMoney } from "../lib/billing";
+import { useApp, useSession } from "./store";
 
 export function SyncPill() {
   const { t, syncState, fmtRelative, syncNow, lock } = useApp();
@@ -64,8 +65,12 @@ export function TopBar({ title, sub, backTo, actions }: { title: string; sub?: s
   );
 }
 
-export function BottomNav({ current }: { current: "queue" | "ward" | "inventory" | "settings" }) {
+export function BottomNav({ current }: { current: "queue" | "ward" | "inventory" | "cashier" | "settings" }) {
   const { t, lock } = useApp();
+  const role = useSession().staff.role;
+  // Each role sees its own work: money for the cash desk, the ward for clinicians.
+  const clinical = role !== "cashier" && role !== "reception";
+  const money = canHandleMoney(role);
   const item = (key: typeof current, href: string, label: string, icon: ReactNode) => (
     <a href={`#${href}`} className={current === key ? "active" : ""} aria-current={current === key ? "page" : undefined}>
       {icon}
@@ -80,8 +85,9 @@ export function BottomNav({ current }: { current: "queue" | "ward" | "inventory"
   return (
     <nav className="bottomnav">
       {item("queue", "/queue", t("nav.queue"), svg("M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"))}
-      {item("ward", "/ward", t("nav.ward"), svg("M3 12h4l3-7 4 14 3-7h4"))}
-      {item("inventory", "/inventory", t("nav.inventory"), svg("M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"))}
+      {clinical && item("ward", "/ward", t("nav.ward"), svg("M3 12h4l3-7 4 14 3-7h4"))}
+      {money && item("cashier", "/cashier", t("nav.cashier"), svg("M3 7h18v12H3zM3 11h18M7 15h3"))}
+      {clinical && item("inventory", "/inventory", t("nav.inventory"), svg("M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"))}
       {item("settings", "/settings", t("nav.settings"), svg("M12 15a3 3 0 100-6 3 3 0 000 6zM19 12l2-1-1-3-2 .5-1.5-1.5.5-2-3-1-1 2h-2l-1-2-3 1 .5 2L6 8.5 4 8 3 11l2 1v0l-2 1 1 3 2-.5L7.5 16 7 18l3 1 1-2h2l1 2 3-1-.5-2 1.5-1.5 2 .5 1-3z"))}
       <button onClick={() => lock()}>
         {svg("M7 11V7a5 5 0 0110 0v4M5 11h14v10H5z")}

@@ -53,3 +53,21 @@ The audit findings became the prioritized list in `TODO.md`.
 **Questions for the owner.**
 - Should CI also run the field e2e tests against a seeded server (start `next start`, create setup codes, run the field tests)? It's more setup, and it would depend on the seed script, which is TODO item 5.
 - Do you want a linter (ESLint with the Next config) added as a separate TODO item?
+
+## 2026-12-08 — Billing basics (phase 1)
+
+Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Next.js upgrade + CI).
+
+**What changed.**
+- Price list (dashboard → Faktirasyon): codes, names, categories, prices in gourdes. Consultation lines are the services offered at check-in. Medicines and supplies can carry a unit price.
+- Charges come from care: the consultation at check-in (once per visit), and medicines dispensed to a patient (priced items only). The cashier can add a line from the price list or cancel one with a reason.
+- Payments: cash, MonCash, NatCash, card, bank transfer, waiver. Mobile money and transfers need the transaction number; waivers need a reason. Receipt numbers come from each tablet's own series (`R-<device>-00001`), so they work offline. Receipts print from the tablet.
+- End-of-day cash closing per cashier: Swen's totals per method next to the cash counted, with the difference.
+- New role `cashier`. Amounts are shown only to cashier, reception and supervisor. Clinical screens never check payment ("payment never blocks care").
+- Records are append-only, like vitals; amounts are integers in centimes. The server re-checks every amount, refuses a cancellation that is not exact or has no reason, and keeps money inside its facility.
+- A different staff member unlocking the tablet now starts on their own home screen, not the last person's page.
+- Seed: example prices (to replace) and `Kesye Demo` (PIN 555555).
+
+**Verification.** core 115/115; server 27/27 against PostgreSQL (5 new billing tests); field 7/7, including the full UI flow against a running server: check-in charges the consultation, cashier adds and cancels a lab line, takes a MonCash payment, prints the receipt, closes the day; the server rows match.
+
+**Still open.** Insurance (coverage, split bills, claims) is phase 2 and waits on the pilot facility's insurers and claim forms. No QR on receipts yet (needs a QR library in the tablet app).

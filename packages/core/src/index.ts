@@ -10,3 +10,4 @@ export * from "./ward";
 export * from "./codes";
 export * from "./identity";
 export * from "./visits";
+export * from "./billing";
