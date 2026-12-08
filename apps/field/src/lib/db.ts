@@ -6,7 +6,7 @@
  * (needs a person to look at it; see Settings).
  */
 import Dexie, { type EntityTable } from "dexie";
-import type { CashClosing, Charge, Equipment, Escalation, Item, Observation, Patient, Payment, ServicePrice, StockMovement, Visit } from "@swen/core";
+import type { Allergy, CashClosing, Charge, ClinicalNote, Diagnosis, Equipment, Escalation, Item, Observation, Patient, Payment, ServicePrice, StockMovement, Visit } from "@swen/core";
 
 export type Dirty = 0 | 1 | 2;
 
@@ -56,6 +56,11 @@ export type VisitRow = Visit & { dirty: Dirty };
 export type ChargeRow = Charge & { dirty: Dirty };
 export type PaymentRow = Payment & { dirty: Dirty };
 export type ClosingRow = CashClosing & { dirty: Dirty };
+/** Clinical notes are stored encrypted: only these fields are readable without the PIN. */
+export type NoteRow = Pick<ClinicalNote, "id" | "patientId" | "visitId" | "kind" | "supersedesId" | "createdAt" | "createdBy"> & { dirty: Dirty; enc: Sealed };
+export type NotePrivate = Pick<ClinicalNote, "history" | "exam" | "assessment" | "plan">;
+export type DiagnosisRow = Diagnosis & { dirty: Dirty };
+export type AllergyRow = Allergy & { dirty: Dirty };
 export type EscalationRow = Escalation & { dirty: Dirty };
 export type ItemRow = Item & { dirty: Dirty };
 export type MovementRow = StockMovement & { dirty: Dirty };
@@ -63,7 +68,7 @@ export type EquipmentRow = Equipment;
 
 export interface RejectedRow {
   id: string;
-  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements" | "charges" | "payments" | "closings";
+  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements" | "charges" | "payments" | "closings" | "notes" | "diagnoses" | "allergies";
   reason: string;
   at: string;
 }
@@ -87,6 +92,9 @@ export class SwenDb extends Dexie {
   charges!: EntityTable<ChargeRow, "id">;
   payments!: EntityTable<PaymentRow, "id">;
   closings!: EntityTable<ClosingRow, "id">;
+  notes!: EntityTable<NoteRow, "id">;
+  diagnoses!: EntityTable<DiagnosisRow, "id">;
+  allergies!: EntityTable<AllergyRow, "id">;
 
   constructor(name = "swen") {
     super(name);
@@ -109,6 +117,12 @@ export class SwenDb extends Dexie {
       charges: "id, patientId, visitId, dirty, createdAt",
       payments: "id, patientId, dirty, createdAt, createdBy",
       closings: "id, createdBy, createdAt, dirty",
+    });
+    // v5: consultation (notes encrypted, diagnoses, allergies).
+    this.version(5).stores({
+      notes: "id, patientId, visitId, dirty, createdAt",
+      diagnoses: "id, patientId, visitId, code, dirty, createdAt",
+      allergies: "id, patientId, dirty",
     });
   }
 }

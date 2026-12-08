@@ -126,6 +126,70 @@ export const VisitSchema = z.object({
 });
 export type Visit = z.infer<typeof VisitSchema>;
 
+// ---- Consultation -------------------------------------------------------------
+// Append-only, like vitals: a correction is a new record pointing at the old one.
+
+export const NoteKind = z.enum(["consultation", "progress", "nursing"]);
+export type NoteKind = z.infer<typeof NoteKind>;
+
+/** A clinician's note. Only doctors (and supervisors) may write consultation notes. */
+export const ClinicalNoteSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  kind: NoteKind,
+  /** History of the present illness, what the patient reports. */
+  history: z.string().max(5000).nullable().optional(),
+  /** Physical examination. */
+  exam: z.string().max(5000).nullable().optional(),
+  /** Assessment / clinical impression. */
+  assessment: z.string().max(3000).nullable().optional(),
+  /** Plan: treatment, tests, advice, follow-up. */
+  plan: z.string().max(5000).nullable().optional(),
+  /** This note corrects an earlier one, which stays in the record. */
+  supersedesId: uuid.nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type ClinicalNote = z.infer<typeof ClinicalNoteSchema>;
+
+export const DiagnosisCertainty = z.enum(["suspected", "confirmed"]);
+
+/** A diagnosis made in a visit. Removing one is a new record with removed = true and supersedesId. */
+export const DiagnosisSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  /** ICD-10 code, or null for a free-text diagnosis. */
+  code: z.string().max(10).nullable().optional(),
+  label: z.string().min(1).max(200),
+  primary: z.boolean().default(false),
+  certainty: DiagnosisCertainty,
+  /** Long-term condition: stays on the patient's problem list. */
+  chronic: z.boolean().default(false),
+  removed: z.boolean().default(false),
+  supersedesId: uuid.nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type Diagnosis = z.infer<typeof DiagnosisSchema>;
+
+export const AllergySeverity = z.enum(["mild", "moderate", "severe"]);
+
+/** A known allergy. Removing one is a new record with removed = true and supersedesId. */
+export const AllergySchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  substance: z.string().min(1).max(120),
+  reaction: z.string().max(200).nullable().optional(),
+  severity: AllergySeverity,
+  removed: z.boolean().default(false),
+  supersedesId: uuid.nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type Allergy = z.infer<typeof AllergySchema>;
+
 // ---- Billing ----------------------------------------------------------------------
 // Amounts are integers in centimes (1 HTG = 100 centimes): no rounding errors.
 
@@ -309,8 +373,13 @@ export const PushRequestSchema = z.object({
   charges: z.array(ChargeSchema).max(PUSH_BATCH_LIMIT).default([]),
   payments: z.array(PaymentSchema).max(PUSH_BATCH_LIMIT).default([]),
   closings: z.array(CashClosingSchema).max(PUSH_BATCH_LIMIT).default([]),
+  notes: z.array(ClinicalNoteSchema).max(PUSH_BATCH_LIMIT).default([]),
+  diagnoses: z.array(DiagnosisSchema).max(PUSH_BATCH_LIMIT).default([]),
+  allergies: z.array(AllergySchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
+/** A push body before defaults are filled in: lists that are left out are empty. */
+export type PushRequestInput = z.input<typeof PushRequestSchema>;
 
 export interface PushResponse {
   /** Ids now safely stored on the server (including ones it already had). */
@@ -331,6 +400,7 @@ export type RejectReason =
   | "unknown_payment"
   | "bad_void"
   | "unknown_price"
+  | "not_allowed"
   | "unknown_observation"
   | "unknown_item"
   | "unknown_staff"
@@ -357,6 +427,9 @@ export interface PullResponse {
     charges?: Charge[];
     payments?: Payment[];
     closings?: CashClosing[];
+    notes?: ClinicalNote[];
+    diagnoses?: Diagnosis[];
+    allergies?: Allergy[];
     equipment: Equipment[];
   };
 }

@@ -11,3 +11,5 @@ export * from "./codes";
 export * from "./identity";
 export * from "./visits";
 export * from "./billing";
+export * from "./icd10";
+export * from "./clinical";

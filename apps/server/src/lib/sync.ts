@@ -17,6 +17,8 @@ import {
   type PushRequest,
   type PushResponse,
   type RejectReason,
+  type PushRequestInput,
+  PushRequestSchema,
   type Staff,
   type StockMovement,
   type Visit,
@@ -24,6 +26,9 @@ import {
   type Charge,
   type Payment,
   type CashClosing,
+  type ClinicalNote,
+  type Diagnosis,
+  type Allergy,
   NEEDS_REFERENCE,
 } from "@swen/core";
 import type { Db } from "./db";
@@ -63,14 +68,18 @@ export const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 const clampFuture = (iso: string, now: Date) => new Date(Math.min(Date.parse(iso), now.getTime() + MAX_CLOCK_SKEW_MS));
 const dn = (iso: string | null | undefined) => (iso ? new Date(iso) : null);
 
-export async function pushChanges(db: Db, ctx: DeviceContext, body: PushRequest, now: Date = new Date()): Promise<PushResponse> {
+export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequestInput, now: Date = new Date()): Promise<PushResponse> {
+  // Fill in the lists a caller left out (the route has already validated real requests).
+  const body: PushRequest = PushRequestSchema.parse(input);
   const accepted: string[] = [];
   const rejected: Rejected[] = [];
 
   await withFacilityLock(db, ctx.facilityId, async (tx) => {
     const facility = await tx.facility.findUniqueOrThrow({ where: { id: ctx.facilityId }, select: { mewsConfig: true } });
     const mewsConfig = resolveMewsConfig(facility.mewsConfig);
-    const staffIds = new Set((await tx.staff.findMany({ where: { facilityId: ctx.facilityId }, select: { id: true } })).map((s) => s.id));
+    const staffRows = await tx.staff.findMany({ where: { facilityId: ctx.facilityId }, select: { id: true, role: true } });
+    const staffIds = new Set(staffRows.map((s) => s.id));
+    const staffRole = new Map(staffRows.map((s) => [s.id, s.role as string]));
 
     // ---- Patients (last-write-wins) ----------------------------------------
     const patientIdsInFacility = new Set<string>();
@@ -475,6 +484,125 @@ export async function pushChanges(db: Db, ctx: DeviceContext, body: PushRequest,
       }
     }
 
+    // ---- Consultation (append-only) -----------------------------------------
+    // Consultation notes and diagnoses are a doctor's act: the server refuses them from other roles.
+    if (body.notes.length || body.diagnoses.length || body.allergies.length) {
+      const all = [...body.notes, ...body.diagnoses, ...body.allergies];
+      const patientsHere = new Set((await tx.patient.findMany({ where: { facilityId: ctx.facilityId, id: { in: [...new Set(all.map((r) => r.patientId))] } }, select: { id: true } })).map((p) => p.id));
+      const visitIds = [...new Set([...body.notes, ...body.diagnoses].map((r) => r.visitId).filter((x): x is string => !!x))];
+      const visitPatient = new Map(
+        visitIds.length ? (await tx.visit.findMany({ where: { facilityId: ctx.facilityId, id: { in: visitIds } }, select: { id: true, patientId: true } })).map((v) => [v.id, v.patientId]) : [],
+      );
+      const linkVisit = (r: { visitId?: string | null; patientId: string }) => (r.visitId && visitPatient.get(r.visitId) === r.patientId ? r.visitId : null);
+      const DOCTOR = new Set(["doctor", "supervisor"]);
+      const CLINICAL = new Set(["doctor", "supervisor", "nurse"]);
+      const check = (r: { patientId: string; createdBy: string }, allowed: Set<string>): string | null => {
+        if (!patientsHere.has(r.patientId)) return "unknown_patient";
+        if (!staffIds.has(r.createdBy)) return "unknown_staff";
+        if (!allowed.has(staffRole.get(r.createdBy) ?? "")) return "not_allowed";
+        return null;
+      };
+      // A correction must point at a record of the same patient, in this facility.
+      const samePatient = async (table: "clinicalNote" | "diagnosis" | "allergy", id: string | null | undefined, patientId: string) => {
+        if (!id) return true;
+        const row = await (tx[table] as unknown as { findFirst: (a: object) => Promise<{ patientId: string } | null> }).findFirst({ where: { id, facilityId: ctx.facilityId }, select: { patientId: true } });
+        return row ? row.patientId === patientId : null; // null: not here yet
+      };
+
+      const noteIds = new Set((await tx.clinicalNote.findMany({ where: { id: { in: body.notes.map((n) => n.id) } }, select: { id: true } })).map((n) => n.id));
+      for (const n of [...body.notes].sort((a, b) => Number(!!a.supersedesId) - Number(!!b.supersedesId))) {
+        if (noteIds.has(n.id)) {
+          accepted.push(n.id);
+          continue;
+        }
+        const problem = check(n, n.kind === "nursing" ? CLINICAL : DOCTOR);
+        if (problem) {
+          reject(rejected, n.id, problem as RejectReason);
+          continue;
+        }
+        const ok = await samePatient("clinicalNote", n.supersedesId, n.patientId);
+        if (ok === null) {
+          reject(rejected, n.id, "unknown_observation");
+          continue;
+        }
+        if (!ok) {
+          reject(rejected, n.id, "invalid");
+          continue;
+        }
+        await tx.clinicalNote.create({
+          data: {
+            id: n.id, facilityId: ctx.facilityId, patientId: n.patientId, visitId: linkVisit(n), kind: n.kind,
+            history: n.history?.trim() || null, exam: n.exam?.trim() || null, assessment: n.assessment?.trim() || null, plan: n.plan?.trim() || null,
+            supersedesId: n.supersedesId ?? null, createdAt: clampFuture(n.createdAt, now), createdBy: n.createdBy, deviceId: ctx.deviceId,
+          },
+        });
+        noteIds.add(n.id);
+        accepted.push(n.id);
+      }
+
+      const dxIds = new Set((await tx.diagnosis.findMany({ where: { id: { in: body.diagnoses.map((d) => d.id) } }, select: { id: true } })).map((d) => d.id));
+      for (const d of [...body.diagnoses].sort((a, b) => Number(!!a.supersedesId) - Number(!!b.supersedesId))) {
+        if (dxIds.has(d.id)) {
+          accepted.push(d.id);
+          continue;
+        }
+        const problem = check(d, DOCTOR);
+        if (problem) {
+          reject(rejected, d.id, problem as RejectReason);
+          continue;
+        }
+        const ok = await samePatient("diagnosis", d.supersedesId, d.patientId);
+        if (ok === null) {
+          reject(rejected, d.id, "unknown_observation");
+          continue;
+        }
+        if (!ok || (d.removed && !d.supersedesId) || (d.supersedesId && (await tx.diagnosis.count({ where: { supersedesId: d.supersedesId } })) > 0)) {
+          reject(rejected, d.id, "invalid"); // wrong patient, or already removed/replaced (e.g. by another tablet)
+          continue;
+        }
+        await tx.diagnosis.create({
+          data: {
+            id: d.id, facilityId: ctx.facilityId, patientId: d.patientId, visitId: linkVisit(d), code: d.code?.toUpperCase() ?? null, label: d.label.trim(),
+            primary: d.primary, certainty: d.certainty, chronic: d.chronic, removed: d.removed, supersedesId: d.supersedesId ?? null,
+            createdAt: clampFuture(d.createdAt, now), createdBy: d.createdBy, deviceId: ctx.deviceId,
+          },
+        });
+        dxIds.add(d.id);
+        accepted.push(d.id);
+      }
+
+      const allergyIds = new Set((await tx.allergy.findMany({ where: { id: { in: body.allergies.map((a) => a.id) } }, select: { id: true } })).map((a) => a.id));
+      for (const a of [...body.allergies].sort((x, y) => Number(!!x.supersedesId) - Number(!!y.supersedesId))) {
+        if (allergyIds.has(a.id)) {
+          accepted.push(a.id);
+          continue;
+        }
+        // Any clinician (and the pharmacy) may record an allergy: missing one is the danger.
+        const problem = check(a, new Set([...CLINICAL, "pharmacy"]));
+        if (problem) {
+          reject(rejected, a.id, problem as RejectReason);
+          continue;
+        }
+        const ok = await samePatient("allergy", a.supersedesId, a.patientId);
+        if (ok === null) {
+          reject(rejected, a.id, "unknown_observation");
+          continue;
+        }
+        if (!ok || (a.removed && !a.supersedesId) || (a.supersedesId && (await tx.allergy.count({ where: { supersedesId: a.supersedesId } })) > 0)) {
+          reject(rejected, a.id, "invalid");
+          continue;
+        }
+        await tx.allergy.create({
+          data: {
+            id: a.id, facilityId: ctx.facilityId, patientId: a.patientId, substance: a.substance.trim(), reaction: a.reaction?.trim() || null,
+            severity: a.severity, removed: a.removed, supersedesId: a.supersedesId ?? null, createdAt: clampFuture(a.createdAt, now), createdBy: a.createdBy, deviceId: ctx.deviceId,
+          },
+        });
+        allergyIds.add(a.id);
+        accepted.push(a.id);
+      }
+    }
+
     // ---- Cash closings (append-only) -----------------------------------------
     if (body.closings.length) {
       const known = new Set((await tx.cashClosing.findMany({ where: { id: { in: body.closings.map((c) => c.id) } }, select: { id: true } })).map((c) => c.id));
@@ -613,6 +741,29 @@ export const toPayment = (p: {
   receiptNo: p.receiptNo, voidsId: p.voidsId, reason: p.reason, createdAt: iso(p.createdAt), createdBy: p.createdBy,
 });
 
+export const toNote = (n: {
+  id: string; patientId: string; visitId: string | null; kind: string; history: string | null; exam: string | null; assessment: string | null; plan: string | null;
+  supersedesId: string | null; createdAt: Date; createdBy: string;
+}): ClinicalNote => ({
+  id: n.id, patientId: n.patientId, visitId: n.visitId, kind: n.kind as ClinicalNote["kind"], history: n.history, exam: n.exam, assessment: n.assessment, plan: n.plan,
+  supersedesId: n.supersedesId, createdAt: iso(n.createdAt), createdBy: n.createdBy,
+});
+
+export const toDiagnosis = (d: {
+  id: string; patientId: string; visitId: string | null; code: string | null; label: string; primary: boolean; certainty: string; chronic: boolean; removed: boolean;
+  supersedesId: string | null; createdAt: Date; createdBy: string;
+}): Diagnosis => ({
+  id: d.id, patientId: d.patientId, visitId: d.visitId, code: d.code, label: d.label, primary: d.primary, certainty: d.certainty as Diagnosis["certainty"],
+  chronic: d.chronic, removed: d.removed, supersedesId: d.supersedesId, createdAt: iso(d.createdAt), createdBy: d.createdBy,
+});
+
+export const toAllergy = (a: {
+  id: string; patientId: string; substance: string; reaction: string | null; severity: string; removed: boolean; supersedesId: string | null; createdAt: Date; createdBy: string;
+}): Allergy => ({
+  id: a.id, patientId: a.patientId, substance: a.substance, reaction: a.reaction, severity: a.severity as Allergy["severity"], removed: a.removed,
+  supersedesId: a.supersedesId, createdAt: iso(a.createdAt), createdBy: a.createdBy,
+});
+
 export const toClosing = (c: { id: string; from: Date; to: Date; expected: unknown; countedCash: number; note: string | null; createdAt: Date; createdBy: string }): CashClosing => ({
   id: c.id, from: iso(c.from), to: iso(c.to), expected: (c.expected ?? {}) as CashClosing["expected"], countedCash: c.countedCash, note: c.note,
   createdAt: iso(c.createdAt), createdBy: c.createdBy,
@@ -644,7 +795,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
 
   // All reads must come from ONE snapshot. Otherwise a push committing between
   // two queries could put a later seq in this page and an earlier one in no page.
-  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings] = await db.$transaction(
+  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies] = await db.$transaction(
     async (tx) => [
       await tx.facility.findUniqueOrThrow({ where: { id: facilityId }, select: { id: true, name: true, mewsConfig: true } }),
       await listStaff(tx, facilityId),
@@ -659,6 +810,9 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
       await tx.charge.findMany({ where, ...page }),
       await tx.payment.findMany({ where, ...page }),
       await tx.cashClosing.findMany({ where, ...page }),
+      await tx.clinicalNote.findMany({ where, ...page }),
+      await tx.diagnosis.findMany({ where, ...page }),
+      await tx.allergy.findMany({ where, ...page }),
     ] as const,
     { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 },
   );
@@ -674,7 +828,10 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     | { seq: bigint; kind: "prices"; v: ServicePrice }
     | { seq: bigint; kind: "charges"; v: Charge }
     | { seq: bigint; kind: "payments"; v: Payment }
-    | { seq: bigint; kind: "closings"; v: CashClosing };
+    | { seq: bigint; kind: "closings"; v: CashClosing }
+    | { seq: bigint; kind: "notes"; v: ClinicalNote }
+    | { seq: bigint; kind: "diagnoses"; v: Diagnosis }
+    | { seq: bigint; kind: "allergies"; v: Allergy };
 
   const all: Tagged[] = [
     ...patients.map((r) => ({ seq: r.seq, kind: "patients" as const, v: toPatient(r) })),
@@ -688,10 +845,13 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     ...charges.map((r) => ({ seq: r.seq, kind: "charges" as const, v: toCharge(r) })),
     ...payments.map((r) => ({ seq: r.seq, kind: "payments" as const, v: toPayment(r) })),
     ...closings.map((r) => ({ seq: r.seq, kind: "closings" as const, v: toClosing(r) })),
+    ...notes.map((r) => ({ seq: r.seq, kind: "notes" as const, v: toNote(r) })),
+    ...diagnoses.map((r) => ({ seq: r.seq, kind: "diagnoses" as const, v: toDiagnosis(r) })),
+    ...allergies.map((r) => ({ seq: r.seq, kind: "allergies" as const, v: toAllergy(r) })),
   ].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
 
   const taken = all.slice(0, limit);
-  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [] };
+  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [] };
   for (const t of taken) (changes[t.kind] as unknown[]).push(t.v);
 
   return {

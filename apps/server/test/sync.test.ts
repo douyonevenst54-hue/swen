@@ -479,3 +479,58 @@ suite("billing", () => {
     void nurse;
   });
 });
+
+suite("consultation", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+  const t = () => new Date().toISOString();
+
+  it("accepts a doctor's note and diagnoses, refuses them from a nurse, and lets anyone clinical record an allergy", async () => {
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    await pushChanges(db, ctx, { patients: [p] });
+    const note = { id: randomUUID(), patientId: p.id, kind: "consultation" as const, history: "Lafyèv 3 jou", exam: "T 39", assessment: "Malarya?", plan: "TDR", createdAt: t(), createdBy: doctor.id };
+    const dx = { id: randomUUID(), patientId: p.id, code: "b54", label: "Malarya", primary: true, certainty: "suspected" as const, createdAt: t(), createdBy: doctor.id };
+    const nurseNote = { ...note, id: randomUUID(), createdBy: nurse.id };
+    const nurseDx = { ...dx, id: randomUUID(), createdBy: nurse.id };
+    const nursingNote = { ...note, id: randomUUID(), kind: "nursing" as const, createdBy: nurse.id };
+    const allergy = { id: randomUUID(), patientId: p.id, substance: "Penisilin", severity: "severe" as const, createdAt: t(), createdBy: nurse.id };
+    const res = await pushChanges(db, ctx, { notes: [note, nurseNote, nursingNote], diagnoses: [dx, nurseDx], allergies: [allergy] });
+    expect(res.rejected.map((r) => [r.id, r.reason])).toEqual([
+      [nurseNote.id, "not_allowed"],
+      [nurseDx.id, "not_allowed"],
+    ]);
+    expect((await db.diagnosis.findUniqueOrThrow({ where: { id: dx.id } })).code).toBe("B54");
+
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.notes?.map((n) => n.id).sort()).toEqual([note.id, nursingNote.id].sort());
+    expect(pulled.changes.diagnoses?.[0]).toMatchObject({ code: "B54", certainty: "suspected", primary: true });
+    expect(pulled.changes.allergies?.[0]).toMatchObject({ substance: "Penisilin", severity: "severe" });
+  });
+
+  it("removes a diagnosis only by pointing at one of the same patient", async () => {
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const a = patient(nurse.id, { ward: "" });
+    const b = patient(nurse.id, { ward: "" });
+    const dx = { id: randomUUID(), patientId: a.id, code: "I10", label: "Tansyon wo", certainty: "confirmed" as const, chronic: true, createdAt: t(), createdBy: doctor.id };
+    await pushChanges(db, ctx, { patients: [a, b], diagnoses: [dx] });
+    const wrongPatient = { ...dx, id: randomUUID(), patientId: b.id, removed: true, supersedesId: dx.id };
+    const noTarget = { ...dx, id: randomUUID(), removed: true, supersedesId: null };
+    const ok = { ...dx, id: randomUUID(), removed: true, supersedesId: dx.id };
+    const later = { ...dx, id: randomUUID(), removed: true, supersedesId: randomUUID() };
+    const res = await pushChanges(db, ctx, { diagnoses: [wrongPatient, noTarget, ok, later] });
+    expect(res.rejected.map((r) => [r.id, r.reason, r.retryable])).toEqual([
+      [noTarget.id, "invalid", false],
+      [wrongPatient.id, "invalid", false],
+      [later.id, "unknown_observation", true],
+    ]);
+    // A second tablet removing the same diagnosis while offline: refused.
+    const twice = { ...dx, id: randomUUID(), removed: true, supersedesId: dx.id };
+    expect((await pushChanges(db, ctx, { diagnoses: [twice] })).rejected[0]?.reason).toBe("invalid");
+  });
+});
