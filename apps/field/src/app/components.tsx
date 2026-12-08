@@ -65,11 +65,11 @@ export function TopBar({ title, sub, backTo, actions }: { title: string; sub?: s
   );
 }
 
-export function BottomNav({ current }: { current: "queue" | "ward" | "inventory" | "cashier" | "pharmacy" | "surveillance" | "settings" }) {
+export function BottomNav({ current }: { current: "queue" | "ward" | "inventory" | "cashier" | "pharmacy" | "surveillance" | "lab" | "settings" }) {
   const { t, lock } = useApp();
   const role = useSession().staff.role;
   // Each role sees its own work: money for the cash desk, the ward for clinicians.
-  const clinical = role !== "cashier" && role !== "reception" && role !== "pharmacy";
+  const clinical = role !== "cashier" && role !== "reception" && role !== "pharmacy" && role !== "lab";
   const pharmacy = role === "pharmacy" || role === "supervisor";
   const money = canHandleMoney(role);
   const item = (key: typeof current, href: string, label: string, icon: ReactNode) => (
@@ -89,8 +89,9 @@ export function BottomNav({ current }: { current: "queue" | "ward" | "inventory"
       {clinical && item("ward", "/ward", t("nav.ward"), svg("M3 12h4l3-7 4 14 3-7h4"))}
       {pharmacy && item("pharmacy", "/pharmacy", t("nav.pharmacy"), svg("M10 3h4v4h4v4h-4v4h-4v-4H6V7h4zM5 21h14"))}
       {(role === "doctor" || role === "focal") && item("surveillance", "/surveillance", t("nav.surveillance"), svg("M12 3l9 16H3zM12 10v4M12 17h.01"))}
+      {(role === "lab" || role === "nurse") && item("lab", "/lab", t("nav.lab"), svg("M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7 15h10"))}
       {money && item("cashier", "/cashier", t("nav.cashier"), svg("M3 7h18v12H3zM3 11h18M7 15h3"))}
-      {(clinical || role === "pharmacy") && item("inventory", "/inventory", t("nav.inventory"), svg("M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"))}
+      {(clinical || role === "pharmacy" || role === "lab") && item("inventory", "/inventory", t("nav.inventory"), svg("M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"))}
       {item("settings", "/settings", t("nav.settings"), svg("M12 15a3 3 0 100-6 3 3 0 000 6zM19 12l2-1-1-3-2 .5-1.5-1.5.5-2-3-1-1 2h-2l-1-2-3 1 .5 2L6 8.5 4 8 3 11l2 1v0l-2 1 1 3 2-.5L7.5 16 7 18l3 1 1-2h2l1 2 3-1-.5-2 1.5-1.5 2 .5 1-3z"))}
       <button onClick={() => lock()}>
         {svg("M7 11V7a5 5 0 0110 0v4M5 11h14v10H5z")}

@@ -6,7 +6,7 @@
  * (needs a person to look at it; see Settings).
  */
 import Dexie, { type EntityTable } from "dexie";
-import type { Allergy, CashClosing, Charge, ClinicalNote, Diagnosis, Prescription, SurveillanceEvent, Equipment, Escalation, Item, Observation, Patient, Payment, ServicePrice, StockMovement, Visit } from "@swen/core";
+import type { Allergy, CashClosing, Charge, ClinicalNote, Diagnosis, Prescription, SurveillanceEvent, LabOrder, LabResult, Equipment, Escalation, Item, Observation, Patient, Payment, ServicePrice, StockMovement, Visit } from "@swen/core";
 
 export type Dirty = 0 | 1 | 2;
 
@@ -63,6 +63,8 @@ export type DiagnosisRow = Diagnosis & { dirty: Dirty };
 export type AllergyRow = Allergy & { dirty: Dirty };
 export type PrescriptionRow = Prescription & { dirty: Dirty };
 export type SurveillanceRow = SurveillanceEvent & { dirty: Dirty };
+export type LabOrderRow = LabOrder & { dirty: Dirty };
+export type LabResultRow = LabResult & { dirty: Dirty };
 export type EscalationRow = Escalation & { dirty: Dirty };
 export type ItemRow = Item & { dirty: Dirty };
 export type MovementRow = StockMovement & { dirty: Dirty };
@@ -70,7 +72,7 @@ export type EquipmentRow = Equipment;
 
 export interface RejectedRow {
   id: string;
-  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements" | "charges" | "payments" | "closings" | "notes" | "diagnoses" | "allergies" | "prescriptions" | "surveillance";
+  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements" | "charges" | "payments" | "closings" | "notes" | "diagnoses" | "allergies" | "prescriptions" | "surveillance" | "labOrders" | "labResults";
   reason: string;
   at: string;
 }
@@ -99,6 +101,8 @@ export class SwenDb extends Dexie {
   allergies!: EntityTable<AllergyRow, "id">;
   prescriptions!: EntityTable<PrescriptionRow, "id">;
   surveillance!: EntityTable<SurveillanceRow, "id">;
+  labOrders!: EntityTable<LabOrderRow, "id">;
+  labResults!: EntityTable<LabResultRow, "id">;
 
   constructor(name = "swen") {
     super(name);
@@ -135,6 +139,8 @@ export class SwenDb extends Dexie {
     });
     // v7: disease surveillance case events.
     this.version(7).stores({ surveillance: "id, caseId, patientId, dirty, createdAt" });
+    // v8: lab orders and results.
+    this.version(8).stores({ labOrders: "id, patientId, visitId, dirty, updatedAt", labResults: "id, orderId, patientId, dirty, createdAt" });
   }
 }
 

@@ -242,6 +242,18 @@ suite("field app UI flow (Kreyòl)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Pa nan stòk nou: «Vitamin C»/ }));
     fireEvent.click(screen.getByRole("button", { name: "Mete l nan preskripsyon an" }));
 
+    // Lab tests: glucose (urgent), blood group, and haemoglobin (priced: it goes on the bill).
+    const findTest = screen.getByLabelText("Chèche yon egzamen");
+    typeInto(findTest, "Sik");
+    fireEvent.click(await screen.findByRole("button", { name: /^Sik nan san/ }));
+    fireEvent.click(within(screen.getByText("Sik nan san", { selector: ".dx-row strong" }).closest(".dx-row") as HTMLElement).getByLabelText("Ijan"));
+    typeInto(findTest, "Gwoup");
+    fireEvent.click(await screen.findByRole("button", { name: /^Gwoup san/ }));
+    typeInto(findTest, "Emoglobin");
+    const hbChip = await screen.findByRole("button", { name: /^Emoglobin/ });
+    expect(hbChip.textContent).toMatch(/250 HTG/);
+    fireEvent.click(hbChip);
+
     // A warning sign: fever with rash (measles?) is reported immediately.
     fireEvent.click(screen.getByLabelText("Lafyèv ak bouton sou po"));
 
@@ -280,6 +292,14 @@ suite("field app UI flow (Kreyòl)", () => {
     expect(screen.getAllByText(/B54 · Malarya/).length).toBeGreaterThan(0);
     expect(document.querySelectorAll(".panel .plain-list li").length).toBeGreaterThan(0);
     await screen.findByText("Achte deyò");
+    // The doctor cancels the haemoglobin test: its bill line is cancelled too.
+    const labPanel = document.querySelector(".lab-panel") as HTMLElement;
+    expect(labPanel.textContent).toMatch(/Sik nan san/);
+    fireEvent.click(within(within(labPanel).getByText("Emoglobin").closest("li") as HTMLElement).getByRole("button", { name: "Anile egzamen an" }));
+    const whyLab = await screen.findByRole("dialog");
+    typeInto(within(whyLab).getByLabelText(/Poukisa w ap anile l/), "Pa nesesè ankò");
+    fireEvent.click(within(whyLab).getByRole("button", { name: /Anile egzamen an|Konfime/ }));
+    await waitFor(() => expect(within(document.querySelector(".lab-panel") as HTMLElement).getByText("Emoglobin").closest("li")!.textContent).toMatch(/Anile/));
 
     // ---- Pharmacy: gives what was prescribed, from stock --------------------------------------
     act(() => {
@@ -365,6 +385,52 @@ suite("field app UI flow (Kreyòl)", () => {
       window.location.hash = `#/patient/${deskPatientId}`;
     });
     await waitFor(() => expect(document.querySelector(".surv-panel")?.textContent).not.toMatch(/dwe deklare|avèti MSPP/), { timeout: 5000 });
+
+    // ---- Lab: the urgent glucose first; a critical value is flagged ---------------------------
+    act(() => {
+      window.location.hash = "#/surveillance";
+    });
+    await waitFor(
+      () => {
+        if (!screen.queryByRole("radio", { name: /Laboratwa Demo/ })) {
+          const b = screen.queryByRole("button", { name: "Fèmen" });
+          if (b) fireEvent.click(b);
+        }
+        expect(screen.queryByRole("radio", { name: /Laboratwa Demo/ })).toBeTruthy();
+      },
+      { timeout: 10_000 },
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Laboratwa Demo/ }));
+    for (const d of "777777") fireEvent.click(screen.getByRole("button", { name: d }));
+    fireEvent.click(screen.getByRole("button", { name: "Louvri" }));
+    await screen.findByRole("heading", { name: "Laboratwa" }, { timeout: 10_000 });
+    const labListRow = await waitFor(() => {
+      const a = document.querySelector(`.queue-row a[href="#/lab/${deskPatientId}"]`);
+      if (!a) throw new Error("not on the lab list yet");
+      return a as HTMLAnchorElement;
+    });
+    expect(labListRow.textContent).toMatch(/Sik nan san/);
+    expect(labListRow.textContent).not.toMatch(/Emoglobin/); // cancelled
+    expect(labListRow.textContent).toMatch(/Ijan/);
+    act(() => {
+      window.location.hash = `#/lab/${deskPatientId}`;
+    });
+    const glucose = (await screen.findByText("Sik nan san", { selector: ".panel strong" }, { timeout: 5000 })).closest("section")!;
+    fireEvent.click(within(glucose).getByRole("button", { name: "Echantiyon pran" }));
+    await waitFor(() => expect(within((screen.getByText("Sik nan san", { selector: ".panel strong" })).closest("section")!).queryByRole("button", { name: "Echantiyon pran" })).toBeNull());
+    const glucose2 = screen.getByText("Sik nan san", { selector: ".panel strong" }).closest("section")!;
+    expect(within(glucose2).getByText(/Nòmal: 70–140 mg\/dL/)).toBeTruthy();
+    typeInto(within(glucose2).getByLabelText(/^Rezilta \(mg\/dL\)/), "450");
+    expect(within(glucose2).getByText("KRITIK wo")).toBeTruthy();
+    fireEvent.click(within(glucose2).getByRole("button", { name: "Anrejistre rezilta a" }));
+    await screen.findByText(/Rezilta KRITIK pou Sik nan san: rele doktè a kounye a/, {}, { timeout: 5000 });
+    const group = screen.getByText("Gwoup san", { selector: ".panel strong" }).closest("section")!;
+    fireEvent.click(within(group).getByRole("radio", { name: "O+" }));
+    fireEvent.click(within(group).getByRole("button", { name: "Anrejistre rezilta a" }));
+    await screen.findByText("Pa gen egzamen k ap tann pou pasyan sa a.", {}, { timeout: 5000 });
+    const recent = screen.getByRole("heading", { name: "Rezilta 3 dènye jou yo" }).closest("section")!;
+    expect(recent.textContent).toMatch(/Sik nan san450 mg\/dLKRITIK wo/);
+    expect(recent.textContent).toMatch(/Gwoup sanO\+/);
 
     // ---- Cash desk: the consultation was billed at check-in ---------------------------------
     act(() => {

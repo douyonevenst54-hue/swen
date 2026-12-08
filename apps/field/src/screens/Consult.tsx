@@ -10,6 +10,8 @@ import { addPrescriptions } from "../lib/prescriptions";
 import { PrescriptionEditor, type RxDraft } from "./Prescribe";
 import { openCases, triggersFromDiagnoses } from "../lib/surveillance";
 import { SignsPicker } from "./Surveillance";
+import { LabOrderPicker, VisitResults } from "./Lab";
+import { orderTests, type OrderInput } from "../lib/lab";
 import { syndromeTrigger, type SyndromeKey } from "@swen/core";
 
 type Draft = DiagnosisInput & { key: string; notifiable?: boolean };
@@ -30,6 +32,7 @@ export function Consult({ visitId }: { visitId: string }) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [rx, setRx] = useState<RxDraft[]>([]);
   const [signs, setSigns] = useState<SyndromeKey[]>([]);
+  const [tests, setTests] = useState<OrderInput[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,7 +73,7 @@ export function Consult({ visitId }: { visitId: string }) {
     );
 
   const age = ageInYears(patient.birthYear);
-  const nothing = !history.trim() && !exam.trim() && !assessment.trim() && !plan.trim() && drafts.length === 0 && rx.length === 0 && signs.length === 0;
+  const nothing = !history.trim() && !exam.trim() && !assessment.trim() && !plan.trim() && drafts.length === 0 && rx.length === 0 && signs.length === 0 && tests.length === 0;
 
   async function save(finish: boolean) {
     if (nothing || !visit) return setError(t("consult.empty"));
@@ -85,6 +88,7 @@ export function Consult({ visitId }: { visitId: string }) {
         ...signs.map((k) => ({ trigger: syndromeTrigger(k), label: t(`syn.${k}` as MessageKey) })),
       ]);
       await addPrescriptions(session, visit.patientId, visit.id, rx);
+      await orderTests(session, visit.patientId, visit.id, tests);
       if (finish) await updateVisit(session, visit.id, { status: "done" });
       else if (visit.status === "waiting" || visit.status === "triaged") await updateVisit(session, visit.id, { status: "consulting" });
       changed();
@@ -111,6 +115,7 @@ export function Consult({ visitId }: { visitId: string }) {
             {t("problems.title")}: {existing.problems.map((d) => d.label).join(", ")}
           </Banner>
         )}
+        <VisitResults visitId={visit.id} />
         <section className="panel">
           <h2>{t("consult.vitals")}</h2>
           {latest ? (
@@ -158,6 +163,8 @@ export function Consult({ visitId }: { visitId: string }) {
           </Field>
 
           <DiagnosisPicker drafts={drafts} setDrafts={setDrafts} locale={locale} saved={existing.active} onRemoveSaved={async (id) => (await removeDiagnosis(session, id), changed())} />
+
+          <LabOrderPicker picked={tests} setPicked={setTests} />
 
           <SignsPicker signs={signs} setSigns={setSigns} />
 

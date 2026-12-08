@@ -478,3 +478,10 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .surv-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 12px; padding: 12px 16px; border-radius: var(--radius-sm); background: var(--red-soft, #fde8e8); color: var(--red, #b42318); border: 2px solid currentColor; text-decoration: none; font-weight: 600; }
 .timeline { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; }
 .timeline li { border-left: 3px solid var(--line); padding-left: 10px; }
+
+/* Lab */
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+.row-tight { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.tag-ok { background: var(--green-soft, #e6f6ec); color: var(--green, #0f7a3d); }
+.segmented.wrap { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+.lab-critical { border: 2px solid var(--red); }

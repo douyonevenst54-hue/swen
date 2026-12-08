@@ -1,4 +1,5 @@
 import { SurveillanceBanner } from "./Surveillance";
+import { LabTags, useLabSummary } from "./Lab";
 import {
   ageInYears,
   compareQueue,
@@ -261,6 +262,7 @@ export function Queue({ checkInId }: { checkInId?: string | null }) {
 
 function QueueGroup({ title, rows, people, children }: { title: string; rows: VisitRow[]; people: Map<string, LocalPatient>; children?: (v: VisitRow) => ReactNode }) {
   const { t } = useApp();
+  const lab = useLabSummary();
   if (!rows.length) return null;
   const now = Date.now();
   return (
@@ -293,6 +295,7 @@ function QueueGroup({ title, rows, people, children }: { title: string; rows: Vi
                       .join(" · ")}
                   </small>
                 </span>
+                <LabTags s={lab.get(v.id)} />
                 {late != null && <span className="tag tag-danger">{t("queue.late", { time: t("common.minutes", { n: late }) })}</span>}
                 {v.dirty === 1 && <span className="tag">↻</span>}
               </a>

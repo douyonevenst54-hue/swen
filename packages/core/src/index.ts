@@ -15,3 +15,4 @@ export * from "./icd10";
 export * from "./clinical";
 export * from "./prescriptions";
 export * from "./surveillance";
+export * from "./lab";
