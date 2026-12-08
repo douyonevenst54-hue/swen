@@ -489,4 +489,16 @@ export const ht: Record<MessageKey, string> = {
   "dash.billing.counted": "Konte",
   "dash.billing.difference": "Diferans",
   "dash.billing.period": "Peryòd",
+  // Dashboard front desk
+  "dash.queue.arrived": "Rive jodi a",
+  "dash.queue.waiting": "Ap tann",
+  "dash.queue.late": "Depase tan an",
+  "dash.queue.waited": "Tan l ap tann",
+  "dash.outpatient": "Pasyan ekstèn",
+  "dash.visits": "Vizit",
+  "dash.status": "Kote l ye",
+  "dash.printCard": "Enprime kat sante a",
+  "dash.printCards": "Kat sante",
+  "dash.cards.registeredSince": "Anrejistre nan dènye",
+  "dash.cards.days": "{n} jou",
 };
