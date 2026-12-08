@@ -1,3 +1,4 @@
+import type { Table as DexieTable } from "dexie";
 /**
  * Sync engine: push local changes, then pull everything new since the last
  * cursor. Safe to run at any time and to interrupt; every step is idempotent.
@@ -18,7 +19,7 @@ export type SyncOutcome =
   | { status: "error"; message: string };
 
 // Order matters: a visit needs its patient, and vitals may point at a visit.
-const TABLES = ["patients", "items", "visits", "observations", "escalations", "movements", "charges", "payments", "closings", "notes", "diagnoses", "allergies", "prescriptions", "surveillance", "labOrders", "labResults"] as const;
+const TABLES = ["patients", "items", "visits", "observations", "escalations", "movements", "charges", "payments", "closings", "notes", "diagnoses", "allergies", "prescriptions", "surveillance", "labOrders", "labResults", "admissions", "medAdmins"] as const;
 type Table = (typeof TABLES)[number];
 
 let running: Promise<SyncOutcome> | null = null;
@@ -75,7 +76,7 @@ async function pushAll(auth: ApiAuth, key: CryptoKey, db: SwenDb): Promise<{ acc
   const retryLater = new Set<string>();
 
   for (let round = 0; round < 100; round++) {
-    const batch: Record<Table, { id: string }[]> = { patients: [], items: [], visits: [], observations: [], escalations: [], movements: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [] };
+    const batch: Record<Table, { id: string }[]> = { patients: [], items: [], visits: [], observations: [], escalations: [], movements: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [] };
     let total = 0;
     for (const table of TABLES) {
       const rows = (await db[table].where("dirty").equals(1).limit(PUSH_BATCH_LIMIT + retryLater.size).toArray()) as unknown as { id: string }[];
@@ -100,6 +101,8 @@ async function pushAll(auth: ApiAuth, key: CryptoKey, db: SwenDb): Promise<{ acc
       surveillance: batch.surveillance.map(strip) as PushRequest["surveillance"],
       labOrders: batch.labOrders.map(strip) as PushRequest["labOrders"],
       labResults: batch.labResults.map(strip) as PushRequest["labResults"],
+      admissions: batch.admissions.map(strip) as PushRequest["admissions"],
+      medAdmins: batch.medAdmins.map(strip) as PushRequest["medAdmins"],
       observations: batch.observations.map(strip) as PushRequest["observations"],
       escalations: batch.escalations.map(strip) as PushRequest["escalations"],
       movements: batch.movements.map(strip) as PushRequest["movements"],
@@ -111,12 +114,14 @@ async function pushAll(auth: ApiAuth, key: CryptoKey, db: SwenDb): Promise<{ acc
 
     await db.transaction("rw", [...TABLES.map((t) => db[t]), db.rejected], async () => {
       for (const table of TABLES) {
+        // One generic shape for every synced table (the union of all row types is too large to type-check).
+        const tbl = db[table] as unknown as DexieTable<{ id: string; updatedAt?: string; dirty: Dirty }, string>;
         for (const sent of batch[table] as { id: string; updatedAt?: string }[]) {
           if (acceptedSet.has(sent.id)) {
             // Only clear the flag if the row was not edited again while we were sending it.
-            const current = (await db[table].get(sent.id)) as { updatedAt?: string; dirty: Dirty } | undefined;
+            const current = await tbl.get(sent.id);
             if (current && current.dirty === 1 && current.updatedAt === sent.updatedAt) {
-              await db[table].update(sent.id, { dirty: 0 } as never);
+              await tbl.update(sent.id, { dirty: 0 } as never);
             }
           }
         }
@@ -128,7 +133,7 @@ async function pushAll(auth: ApiAuth, key: CryptoKey, db: SwenDb): Promise<{ acc
         }
         const table = TABLES.find((t) => (batch[t] as { id: string }[]).some((x) => x.id === r.id));
         if (!table) continue;
-        await db[table].update(r.id, { dirty: 2 } as never);
+        await (db[table] as unknown as DexieTable<{ id: string }, string>).update(r.id, { dirty: 2 } as never);
         rejectedRows.push({ id: r.id, table, reason: r.reason, at: new Date().toISOString() });
       }
       if (rejectedRows.length) await db.rejected.bulkPut(rejectedRows);
@@ -159,7 +164,7 @@ async function pullAll(auth: ApiAuth, session: Session, db: SwenDb): Promise<num
     await applyPull(session.key, data, db);
     await setMeta("clockOffsetMs", clockOffsetMs(data.serverTime, sentAt, receivedAt), db);
     const c = data.changes;
-    pulled += c.patients.length + (c.visits?.length ?? 0) + c.observations.length + c.escalations.length + c.items.length + c.movements.length + (c.equipment?.length ?? 0) + (c.prices?.length ?? 0) + (c.charges?.length ?? 0) + (c.payments?.length ?? 0) + (c.closings?.length ?? 0) + (c.notes?.length ?? 0) + (c.diagnoses?.length ?? 0) + (c.allergies?.length ?? 0) + (c.prescriptions?.length ?? 0) + (c.surveillance?.length ?? 0) + (c.labOrders?.length ?? 0) + (c.labResults?.length ?? 0);
+    pulled += c.patients.length + (c.visits?.length ?? 0) + c.observations.length + c.escalations.length + c.items.length + c.movements.length + (c.equipment?.length ?? 0) + (c.prices?.length ?? 0) + (c.charges?.length ?? 0) + (c.payments?.length ?? 0) + (c.closings?.length ?? 0) + (c.notes?.length ?? 0) + (c.diagnoses?.length ?? 0) + (c.allergies?.length ?? 0) + (c.prescriptions?.length ?? 0) + (c.surveillance?.length ?? 0) + (c.labOrders?.length ?? 0) + (c.labResults?.length ?? 0) + (c.admissions?.length ?? 0) + (c.medAdmins?.length ?? 0);
     if (!data.hasMore) break;
   }
   return pulled;
@@ -171,7 +176,7 @@ export async function applyPull(key: CryptoKey, data: PullResponse, db: SwenDb):
   const sealedPatients = await Promise.all(c.patients.map((p) => sealPatient(key, p, 0)));
   const sealedNotes = await Promise.all((c.notes ?? []).map((n) => sealNote(key, n, 0)));
 
-  await db.transaction("rw", [db.meta, db.patients, db.items, db.visits, db.observations, db.escalations, db.movements, db.equipment, db.prices, db.charges, db.payments, db.closings, db.notes, db.diagnoses, db.allergies, db.prescriptions, db.surveillance, db.labOrders, db.labResults], async () => {
+  await db.transaction("rw", [db.meta, db.patients, db.items, db.visits, db.observations, db.escalations, db.movements, db.equipment, db.prices, db.charges, db.payments, db.closings, db.notes, db.diagnoses, db.allergies, db.prescriptions, db.surveillance, db.labOrders, db.labResults, db.admissions, db.medAdmins], async () => {
     // Last-write-wins tables: keep a local unsynced edit only if it is newer.
     const localPatients = await db.patients.bulkGet(sealedPatients.map((p) => p.id));
     const patientsToPut = sealedPatients.filter((incoming, i) => {
@@ -206,6 +211,12 @@ export async function applyPull(key: CryptoKey, data: PullResponse, db: SwenDb):
     if (c.allergies?.length) await db.allergies.bulkPut(c.allergies.map((x) => ({ ...x, dirty: 0 as const })));
     if (c.surveillance?.length) await db.surveillance.bulkPut(c.surveillance.map((x) => ({ ...x, dirty: 0 as const })));
     if (c.labResults?.length) await db.labResults.bulkPut(c.labResults.map((x) => ({ ...x, dirty: 0 as const })));
+    if (c.medAdmins?.length) await db.medAdmins.bulkPut(c.medAdmins.map((x) => ({ ...x, dirty: 0 as const })));
+    const ad = c.admissions ?? [];
+    if (ad.length) {
+      const local = await db.admissions.bulkGet(ad.map((o) => o.id));
+      await db.admissions.bulkPut(ad.filter((incoming, i) => !(local[i] && local[i]!.dirty === 1 && incomingWins(incoming.updatedAt, local[i]!.updatedAt))).map((o) => ({ ...o, dirty: 0 as const })));
+    }
     const lo = c.labOrders ?? [];
     if (lo.length) {
       const local = await db.labOrders.bulkGet(lo.map((o) => o.id));

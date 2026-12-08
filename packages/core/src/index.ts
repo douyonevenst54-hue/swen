@@ -16,3 +16,4 @@ export * from "./clinical";
 export * from "./prescriptions";
 export * from "./surveillance";
 export * from "./lab";
+export * from "./inpatient";

@@ -59,6 +59,8 @@ model Facility {
   surveillance    SurveillanceEvent[]
   labOrders       LabOrder[]
   labResults      LabResult[]
+  admissions      Admission[]
+  medAdmins       MedAdministration[]
 }
 
 model Device {
@@ -653,5 +655,68 @@ model LabResult {
 
   @@index([facilityId, seq])
   @@index([orderId])
+  @@index([patientId])
+}
+
+/// A hospital stay (last write wins). See packages/core/src/inpatient.ts.
+model Admission {
+  id                 String    @id @db.Uuid
+  facilityId         String    @db.Uuid
+  patientId          String    @db.Uuid
+  visitId            String?   @db.Uuid
+  ward               String
+  bed                String?
+  reason             String
+  attendingId        String?   @db.Uuid
+  status             String
+  admittedAt         DateTime
+  admittedBy         String    @db.Uuid
+  condition          String?
+  dischargeDiagnosis String?
+  summary            String?
+  dischargeMeds      String?
+  instructions       String?
+  followUpAt         DateTime?
+  followUpNote       String?
+  followUpVisitId    String?   @db.Uuid
+  dischargedAt       DateTime?
+  dischargedBy       String?   @db.Uuid
+  referTo            String?
+  referReason        String?
+  referUrgency       String?
+  counterReferral    String?
+  counterReferralAt  DateTime?
+  updatedAt          DateTime
+  updatedBy          String    @db.Uuid
+  deviceId           String?   @db.Uuid
+  receivedAt         DateTime  @default(now())
+  seq                BigInt    @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([facilityId, status])
+  @@index([patientId])
+}
+
+/// A dose on the medication chart (append-only).
+model MedAdministration {
+  id             String    @id @db.Uuid
+  facilityId     String    @db.Uuid
+  prescriptionId String    @db.Uuid
+  patientId      String    @db.Uuid
+  scheduledFor   DateTime?
+  status         String
+  note           String?
+  createdAt      DateTime
+  createdBy      String    @db.Uuid
+  deviceId       String?   @db.Uuid
+  receivedAt     DateTime  @default(now())
+  seq            BigInt    @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([prescriptionId])
   @@index([patientId])
 }

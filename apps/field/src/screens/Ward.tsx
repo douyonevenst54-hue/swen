@@ -79,7 +79,15 @@ export function Ward() {
 
   return (
     <>
-      <TopBar title={ward || t("patients.allWards")} sub={device?.facility.name} />
+      <TopBar
+        title={ward || t("patients.allWards")}
+        sub={device?.facility.name}
+        actions={
+          <a className="btn btn-quiet" href={`#/handover${ward ? `?ward=${encodeURIComponent(ward)}` : ""}`}>
+            {t("handover.title")}
+          </a>
+        }
+      />
       <main className="content">
         <SurveillanceBanner />
         <div className="toolbar">

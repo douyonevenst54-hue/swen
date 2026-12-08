@@ -123,3 +123,25 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **Verification.** core (flags by sex, critical first, choices, corrections), server sync test (roles, flag recomputed — a tablet "normal" for Hb 6.1 g/dL is stored as critical low —, correction once), tablet test (billing on order, worklist order, summary per visit, cancel cancels the bill line, no cancel after a result), full UI flow against a running server (doctor orders urgent glucose, blood group and priced haemoglobin; cancels haemoglobin from the patient page and the bill line is cancelled; lab sees the urgent row, marks sample taken, enters 450 mg/dL → CRITICAL warning, blood group O+; server rows checked), dashboard lab page checked in a browser.
 
 **Migration:** `20261208030000_lab` (new enum value `lab`, two new tables).
+
+## 2026-12-08 — Inpatient care (roadmap item 6)
+
+**What changed.** A **hospital stay** is now a record of its own. A doctor admits a patient from the consultation ("Anrejistre epi entène") or from the patient page: ward (suggested from the wards in use), bed, reason (filled from the active diagnoses); a warning shows if the bed already has a patient. The patient page then shows a big **Dosye entènman** button (ward, bed, day of stay), which opens the inpatient file:
+- **Medication chart** (Fèy medikaman): every medicine prescribed from the admission on, with its dose times for the day (once a day 08:00; twice 08/20; 3 times 06/14/22; 4 times 06/12/18/22; every 6 h 00/06/12/18; every 8 h 06/14/22; a one-off at the time prescribed; "as needed" with a "give now" button), each shown as given / refused / held / not available / due now / late (over an hour) / later; a nurse taps a dose to record it (a reason is required unless it was given); previous days can be viewed.
+- **Ward round** (doctors): how the patient is, the plan, new medicines and lab tests in the same form; doctors' notes listed.
+- **Nursing notes** (nurses and doctors), listed with author and time.
+- Lab tests and results, record vitals, change bed.
+- **Discharge** (doctors): home, referred, or left against advice; condition (improved/unchanged/worse), diagnosis and medicines prefilled, summary, advice, and a **follow-up appointment** that is booked automatically. Saving prints the **discharge summary**, or for a referral the **referral letter** with a QR code (facility, patient number, stay id), the urgency, lab results, and a tear-off **counter-referral** slip for the receiving team; when the reply comes back it is typed in on the same page.
+- **Shift handover** sheet per ward (from the ward screen, printable): bed, patient, day of stay, reason, MEWS, late doses, tests waiting, last nursing note.
+- **Appointments**: booked visits for today now appear at the top of the queue with an "Arrived" button (this is also where follow-ups land).
+- Dashboard: **Tablo kabann** (bed board by ward, admitted now, admissions and discharges in 7 days, average stay over 30 days, referrals still waiting for a counter-referral) and stays on the patient page.
+
+**Safety.** Server: only doctors and supervisors admit and change a stay's outcome (discharge/referral); nurses can move beds, record counter-referrals and chart doses; a dose must belong to a prescription of the same patient. Patients put on a ward before stays existed keep the old simple discharge button.
+
+**Test fixes.** The UI flow now waits for the first sync to finish before reading stock (the test server's growing data made the first download arrive in pages), and waits for the lab panel to load.
+
+**Waiting for Jhon.** Confirm the standard dose times per frequency (`packages/core/src/inpatient.ts`, DOSE_HOURS) with the pilot's nursing lead.
+
+**Verification.** core (dose times by frequency and course end, states due/late/upcoming, day of stay, in UTC and Haiti time), server sync test (who may admit/discharge/move beds, doses tied to prescriptions), tablet test (admit once, chart and record a dose, bed taken, move bed, discharge with booked follow-up, arrival), full UI flow three times against a running server (doctor admits from the patient page, round with an "as needed" Paracetamol, gives a dose; nurse writes a note, cannot see rounds or discharge, handover lists the patient; doctor refers urgently to HUEH, letter with QR, labs and counter-referral slip; counter-referral recorded; server rows checked), bed board checked in a browser.
+
+**Migration:** `20261208040000_inpatient` (two new tables).

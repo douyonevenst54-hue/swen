@@ -473,6 +473,63 @@ export const LabResultSchema = z.object({
 });
 export type LabResult = z.infer<typeof LabResultSchema>;
 
+export const AdmissionStatus = z.enum(["admitted", "discharged", "referred", "left"]);
+export type AdmissionStatus = z.infer<typeof AdmissionStatus>;
+export const DischargeCondition = z.enum(["improved", "unchanged", "worse"]);
+export const ReferUrgency = z.enum(["routine", "urgent", "emergency"]);
+
+/**
+ * A hospital stay (last write wins): admission to a ward and bed, then
+ * discharge home, referral to another facility, or leaving against advice.
+ */
+export const AdmissionSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  ward: z.string().min(1).max(60),
+  bed: z.string().max(20).nullable().optional(),
+  reason: z.string().min(1).max(500),
+  attendingId: uuid.nullable().optional(),
+  status: AdmissionStatus,
+  admittedAt: isoDateTime,
+  admittedBy: uuid,
+  condition: DischargeCondition.nullable().optional(),
+  dischargeDiagnosis: z.string().max(500).nullable().optional(),
+  summary: z.string().max(5000).nullable().optional(),
+  dischargeMeds: z.string().max(2000).nullable().optional(),
+  instructions: z.string().max(2000).nullable().optional(),
+  followUpAt: isoDateTime.nullable().optional(),
+  followUpNote: z.string().max(300).nullable().optional(),
+  followUpVisitId: uuid.nullable().optional(),
+  dischargedAt: isoDateTime.nullable().optional(),
+  dischargedBy: uuid.nullable().optional(),
+  referTo: z.string().max(200).nullable().optional(),
+  referReason: z.string().max(1000).nullable().optional(),
+  referUrgency: ReferUrgency.nullable().optional(),
+  counterReferral: z.string().max(3000).nullable().optional(),
+  counterReferralAt: isoDateTime.nullable().optional(),
+  updatedAt: isoDateTime,
+  updatedBy: uuid,
+});
+export type Admission = z.infer<typeof AdmissionSchema>;
+
+export const MedAdminStatus = z.enum(["given", "refused", "held", "not_available"]);
+export type MedAdminStatus = z.infer<typeof MedAdminStatus>;
+
+/** A dose on the medication chart (append-only): given, refused, held or not available. */
+export const MedAdministrationSchema = z.object({
+  id: uuid,
+  prescriptionId: uuid,
+  patientId: uuid,
+  /** The planned dose time; null for an "as needed" dose. */
+  scheduledFor: isoDateTime.nullable().optional(),
+  status: MedAdminStatus,
+  note: z.string().max(300).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type MedAdministration = z.infer<typeof MedAdministrationSchema>;
+
 export const PushRequestSchema = z.object({
   patients: z.array(PatientSchema).max(PUSH_BATCH_LIMIT).default([]),
   visits: z.array(VisitSchema).max(PUSH_BATCH_LIMIT).default([]),
@@ -490,6 +547,8 @@ export const PushRequestSchema = z.object({
   surveillance: z.array(SurveillanceEventSchema).max(PUSH_BATCH_LIMIT).default([]),
   labOrders: z.array(LabOrderSchema).max(PUSH_BATCH_LIMIT).default([]),
   labResults: z.array(LabResultSchema).max(PUSH_BATCH_LIMIT).default([]),
+  admissions: z.array(AdmissionSchema).max(PUSH_BATCH_LIMIT).default([]),
+  medAdmins: z.array(MedAdministrationSchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
 /** A push body before defaults are filled in: lists that are left out are empty. */
@@ -548,6 +607,8 @@ export interface PullResponse {
     surveillance?: SurveillanceEvent[];
     labOrders?: LabOrder[];
     labResults?: LabResult[];
+    admissions?: Admission[];
+    medAdmins?: MedAdministration[];
     equipment: Equipment[];
   };
 }

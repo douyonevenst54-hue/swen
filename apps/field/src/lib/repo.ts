@@ -212,6 +212,40 @@ export async function checkIn(session: Session, patientId: string, input: CheckI
   return v;
 }
 
+/** An appointment for later (status "booked"); it joins the queue when the patient arrives. */
+export async function bookVisit(session: Session, patientId: string, input: { scheduledFor: string; service: string; note?: string | null }, db: SwenDb = localDb()): Promise<Visit> {
+  const now = await nowIso(db);
+  const v: Visit = {
+    id: crypto.randomUUID(), patientId, kind: "outpatient", service: input.service.trim(), status: "booked", scheduledFor: input.scheduledFor,
+    arrivedAt: null, endedAt: null, triageColor: null, chiefComplaint: null, assignedTo: null, note: input.note?.trim() || null,
+    createdAt: now, createdBy: session.staff.id, updatedAt: now, updatedBy: session.staff.id,
+  };
+  await db.visits.put({ ...v, dirty: 1 });
+  return v;
+}
+
+/** Appointments on a local day that have not turned into a visit yet. */
+export async function bookedOn(day: string, db: SwenDb = localDb()): Promise<VisitRow[]> {
+  const rows = await db.visits.filter((v) => v.status === "booked" && !!v.scheduledFor && localDay(v.scheduledFor) === day).toArray();
+  return rows.sort((a, b) => a.scheduledFor!.localeCompare(b.scheduledFor!));
+}
+
+/** Puts a patient on a ward and bed, or marks them discharged (the ward is kept for the record). */
+export async function placePatient(session: Session, id: string, place: { ward?: string; bed?: string | null; discharged: boolean }, db: SwenDb = localDb()): Promise<void> {
+  const p = await getPatient(session, id, db);
+  if (!p) return;
+  const now = await editTime(p.updatedAt, db);
+  const { dirty: _dirty, ...rest } = p;
+  void _dirty;
+  await db.patients.put(
+    await sealPatient(
+      session.key,
+      { ...rest, ward: place.ward ?? rest.ward, bed: place.bed !== undefined ? place.bed : rest.bed, dischargedAt: place.discharged ? (rest.dischargedAt ?? now) : null, updatedAt: now, updatedBy: session.staff.id },
+      1,
+    ),
+  );
+}
+
 export async function getVisit(id: string, db: SwenDb = localDb()): Promise<VisitRow | undefined> {
   return db.visits.get(id);
 }
@@ -236,6 +270,8 @@ export async function updateVisit(
     triageColor: change.triageColor !== undefined ? change.triageColor : v.triageColor,
     chiefComplaint: change.chiefComplaint !== undefined ? change.chiefComplaint?.trim() || null : v.chiefComplaint,
     endedAt: status === "done" || status === "left" ? (v.endedAt ?? now) : null,
+    // An appointment becomes a visit when the patient arrives.
+    arrivedAt: status === "waiting" && !v.arrivedAt ? now : v.arrivedAt,
     assignedTo: status === "consulting" ? session.staff.id : v.assignedTo,
     updatedAt: now,
     updatedBy: session.staff.id,
@@ -427,6 +463,8 @@ export async function pendingCount(db: SwenDb = localDb()): Promise<number> {
     db.surveillance.where("dirty").equals(1).count(),
     db.labOrders.where("dirty").equals(1).count(),
     db.labResults.where("dirty").equals(1).count(),
+    db.admissions.where("dirty").equals(1).count(),
+    db.medAdmins.where("dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }

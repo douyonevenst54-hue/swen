@@ -99,12 +99,14 @@ suite("field app UI flow (Kreyòl)", () => {
     });
     const list = await screen.findByRole("list", {}, { timeout: 5000 });
     const firstItem = within(list).getAllByRole("link")[0]!;
-    const before = Number(firstItem.querySelector(".item-qty strong")!.textContent);
     fireEvent.click(firstItem);
     act(() => {
       window.location.hash = firstItem.getAttribute("href")!;
     });
     await screen.findByText(/^Pran nan lo|Kantite/, {}, { timeout: 5000 });
+    // The first download comes in pages on a busy server: read the stock once it has all arrived.
+    await waitFor(() => expect(document.querySelector(".sync-pill")?.className).toMatch(/sync-ok/), { timeout: 20_000 });
+    const before = Number(document.querySelector(".stock-number")!.textContent);
     typeInto(field(/Kantite/), "2");
     await screen.findByText(/Pran nan lo .* an premye/);
     fireEvent.click(screen.getAllByRole("button", { name: "Bay" }).find((b) => b.classList.contains("btn-lg"))!);
@@ -293,7 +295,11 @@ suite("field app UI flow (Kreyòl)", () => {
     expect(document.querySelectorAll(".panel .plain-list li").length).toBeGreaterThan(0);
     await screen.findByText("Achte deyò");
     // The doctor cancels the haemoglobin test: its bill line is cancelled too.
-    const labPanel = document.querySelector(".lab-panel") as HTMLElement;
+    const labPanel = await waitFor(() => {
+      const el = document.querySelector(".lab-panel");
+      if (!el?.textContent?.includes("Emoglobin")) throw new Error("lab panel not ready");
+      return el as HTMLElement;
+    });
     expect(labPanel.textContent).toMatch(/Sik nan san/);
     fireEvent.click(within(within(labPanel).getByText("Emoglobin").closest("li") as HTMLElement).getByRole("button", { name: "Anile egzamen an" }));
     const whyLab = await screen.findByRole("dialog");
@@ -495,6 +501,117 @@ suite("field app UI flow (Kreyòl)", () => {
     expect(screen.getByText(/Diferans: Egzak/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Fèmen epi anrejistre" }));
     await screen.findByText(/Kès la fèmen/);
+
+    // ---- Inpatient: admit, round with an "as needed" medicine, chart a dose, nursing note -------
+    const switchTo = async (name: RegExp, pin: string, from = "#/queue") => {
+      act(() => {
+        window.location.hash = from;
+      });
+      await waitFor(
+        () => {
+          if (!screen.queryByRole("radio", { name })) {
+            const b = screen.queryByRole("button", { name: "Fèmen" });
+            if (b) fireEvent.click(b);
+          }
+          expect(screen.queryByRole("radio", { name })).toBeTruthy();
+        },
+        { timeout: 10_000 },
+      );
+      fireEvent.click(screen.getByRole("radio", { name }));
+      for (const d of pin) fireEvent.click(screen.getByRole("button", { name: d }));
+      fireEvent.click(screen.getByRole("button", { name: "Louvri" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Louvri" })).toBeNull(), { timeout: 10_000 });
+    };
+    await switchTo(/Doktè Demo/, "222222", "#/cashier");
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}/admit`;
+    });
+    await screen.findByRole("heading", { name: "Entènman" }, { timeout: 5000 });
+    // The reason is filled from the active diagnoses.
+    await waitFor(() => expect((screen.getByLabelText("Rezon entènman") as HTMLTextAreaElement).value).toMatch(/Malarya/));
+    typeInto(screen.getByLabelText("Sal"), "Medsin");
+    typeInto(screen.getByLabelText(/^Kabann/), "4");
+    fireEvent.click(screen.getByRole("button", { name: "Entène" }));
+    await screen.findByText(/Fèy medikaman/, {}, { timeout: 5000 });
+    expect(document.querySelector(".topbar")?.textContent).toMatch(/Medsin · kabann 4 · jou 1/);
+
+    const round = screen.getByRole("heading", { name: "Vizit doktè" }).closest("section")!;
+    typeInto(within(round).getByLabelText("Kijan pasyan an ye (evolisyon)"), "Lafyèv ap bese, ap manje");
+    typeInto(within(round).getByLabelText("Plan"), "Kontinye tretman, siveye sik");
+    typeInto(within(round).getByLabelText("Medikaman (tape 2 lèt)"), "Parasetam");
+    fireEvent.click(await within(round).findByRole("button", { name: /Parasetamòl 500 mg/ }));
+    fireEvent.change(within(round).getByLabelText("Konbyen fwa"), { target: { value: "prn" } });
+    fireEvent.click(within(round).getByRole("button", { name: "Mete l nan preskripsyon an" }));
+    fireEvent.click(within(round).getByRole("button", { name: "Anrejistre vizit la" }));
+    await screen.findByText("Lafyèv ap bese, ap manje", {}, { timeout: 5000 });
+
+    const chart = document.querySelector(".med-chart") as HTMLElement;
+    // Two Paracetamol lines: 3 times a day from the consultation, and the new "as needed" one.
+    const prnRow = await waitFor(() => {
+      const li = [...chart.querySelectorAll("li.mar-row")].find((x) => x.textContent?.includes("Parasetamòl 500 mg") && x.textContent.includes("lè l nesesè"));
+      if (!li) throw new Error("no as-needed row yet");
+      return li as HTMLElement;
+    });
+    fireEvent.click(within(prnRow).getByRole("button", { name: /Bay kounye a/ }));
+    const dose = await screen.findByRole("dialog");
+    fireEvent.click(within(dose).getByRole("button", { name: "Anrejistre" }));
+    await waitFor(() => expect((document.querySelector(".med-chart") as HTMLElement).textContent).toMatch(/Bay jodi a: \d\d:\d\d \(Bay\)/), { timeout: 5000 });
+
+    // The nurse writes a note; the handover sheet shows the patient.
+    await switchTo(/Enfimyè Demo/, PIN);
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    fireEvent.click(await screen.findByRole("link", { name: /Dosye entènman · Medsin · kabann 4/ }, { timeout: 5000 }));
+    const nursing = (await screen.findByRole("heading", { name: "Nòt enfimyè yo" }, { timeout: 5000 })).closest("section")!;
+    expect(screen.queryByRole("heading", { name: "Vizit doktè" })).toBeNull(); // rounds are for doctors
+    expect(screen.queryByRole("link", { name: "Bay egzeyat" })).toBeNull();
+    typeInto(within(nursing).getByLabelText(/^Nòt enfimyè/), "Pran tanperati chak 4 è, li bwè dlo byen");
+    fireEvent.click(within(nursing).getByRole("button", { name: "Anrejistre nòt la" }));
+    await screen.findByText("Pran tanperati chak 4 è, li bwè dlo byen", {}, { timeout: 5000 });
+    act(() => {
+      window.location.hash = "#/handover?ward=Medsin";
+    });
+    const handoverRow = await waitFor(() => {
+      const row = [...document.querySelectorAll("table.handover tbody tr")].find((r) => r.textContent?.includes("Jan Batis Pyè") && r.textContent.includes("Pran tanperati"));
+      if (!row) throw new Error("not on the handover yet");
+      return row as HTMLElement;
+    });
+    expect(handoverRow.textContent).toMatch(/^4/);
+
+    // ---- The doctor refers the patient: letter with QR code, then the counter-referral -------
+    await switchTo(/Doktè Demo/, "222222");
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    fireEvent.click(await screen.findByRole("link", { name: /Dosye entènman/ }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole("link", { name: "Bay egzeyat" }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Refere" }));
+    const referBtn = screen.getByRole("button", { name: "Anrejistre epi enprime referans lan" }) as HTMLButtonElement;
+    expect(referBtn.disabled).toBe(true); // a referral needs a destination
+    typeInto(screen.getByLabelText("Refere bay"), "Lopital Inivèsite Deta (HUEH)");
+    typeInto(screen.getByLabelText("Rezon referans"), "Bezwen transfizyon, pa gen san isit");
+    fireEvent.click(screen.getByRole("radio", { name: "Ijan" }));
+    await waitFor(() => expect((screen.getByLabelText("Medikaman pou l pran") as HTMLTextAreaElement).value).toMatch(/Parasetamòl 500 mg/));
+    fireEvent.click(referBtn);
+    const letter = await waitFor(() => {
+      const el = document.querySelector(".stay-print");
+      if (!el?.querySelector("img")) throw new Error("letter not ready");
+      return el as HTMLElement;
+    }, { timeout: 5000 });
+    expect(letter.textContent).toMatch(/Fich referans/);
+    expect(letter.textContent).toMatch(/Refere bay: Lopital Inivèsite Deta \(HUEH\)/);
+    expect(letter.textContent).toMatch(/Bezwen transfizyon/);
+    await waitFor(() => expect(letter.textContent).toMatch(/Sik nan san: 450 mg\/dL \(!\)/), { timeout: 5000 });
+    expect(letter.textContent).toMatch(/Kont-referans/);
+    typeInto(screen.getByLabelText("Sa lòt enstitisyon an ekri"), "Transfize 2 inite, retounen lakay");
+    fireEvent.click(screen.getByRole("button", { name: "Anrejistre" }));
+    await screen.findByText("Transfize 2 inite, retounen lakay", { selector: "p" }, { timeout: 5000 });
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    await screen.findByText("Kont-referans resevwa", {}, { timeout: 5000 });
+    expect(screen.queryByRole("link", { name: /Dosye entènman/ })).toBeNull();
 
     // Everything reaches the server.
     act(() => {

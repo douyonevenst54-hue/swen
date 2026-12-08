@@ -485,3 +485,23 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .tag-ok { background: var(--green-soft, #e6f6ec); color: var(--green, #0f7a3d); }
 .segmented.wrap { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
 .lab-critical { border: 2px solid var(--red); }
+
+/* Inpatient */
+.stay-link { display: block; text-align: center; }
+.mar-row { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mar-slots { display: flex; flex-wrap: wrap; gap: 6px; }
+.slot { display: flex; flex-direction: column; align-items: center; min-width: 74px; min-height: 52px; padding: 4px 8px; border-radius: 10px; border: 2px solid var(--line); background: var(--surface); font-weight: 600; cursor: pointer; }
+.slot small { font-weight: 500; font-size: 0.72rem; }
+.slot:disabled { cursor: default; }
+.slot-given { background: #e6f6ec; border-color: #0f7a3d; color: #0f5a2e; }
+.slot-refused, .slot-held { background: #fff4e0; border-color: #a15c00; color: #7a4500; }
+.slot-due { background: var(--blue-soft); border-color: var(--blue); }
+.slot-late { background: #fde8e8; border-color: #b42318; color: #8a1a12; }
+.slot-upcoming { color: var(--muted); }
+.pre { white-space: pre-wrap; }
+.refer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.counter-slip { margin-top: 24px; padding-top: 12px; border-top: 2px dashed var(--line); }
+.counter-slip .lines { height: 120px; background: repeating-linear-gradient(transparent, transparent 27px, var(--line) 28px); }
+table.handover { width: 100%; border-collapse: collapse; background: var(--surface); }
+table.handover th, table.handover td { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid var(--line); }
+@media print { .stay-print .facts, table.handover { font-size: 12px; } }
