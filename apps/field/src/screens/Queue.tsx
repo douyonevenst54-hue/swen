@@ -17,6 +17,8 @@ import { go } from "../app/router";
 import { ScanSheet } from "../app/ScanSheet";
 import { useApp, useSession } from "../app/store";
 import type { VisitRow } from "../lib/db";
+import { chargeCheckIn, consultationServices } from "../lib/billing";
+import type { ServicePrice } from "@swen/core";
 import { checkIn, getPatient, lastVisitByPatient, listPatients, openVisitFor, searchPatients, updateVisit, visitsOn, type LocalPatient } from "../lib/repo";
 
 const SERVICE_KEY = "swen.service";
@@ -297,6 +299,15 @@ function CheckInSheet({ patient, onClose, onDone }: { patient: LocalPatient; onC
   const [service, setService] = useState(() => readLastService(t("visit.defaultService")));
   const [complaint, setComplaint] = useState("");
   const [busy, setBusy] = useState(false);
+  // Services offered: the consultation lines of the price list, when there are any.
+  const [services, setServices] = useState<ServicePrice[]>([]);
+  useEffect(() => {
+    void consultationServices().then((list) => {
+      setServices(list);
+      if (list.length && !list.some((s) => s.name === service)) setService(list[0]!.name);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -304,6 +315,8 @@ function CheckInSheet({ patient, onClose, onDone }: { patient: LocalPatient; onC
     setBusy(true);
     try {
       const v = await checkIn(session, patient.id, { kind, service, chiefComplaint: complaint });
+      // The consultation goes on the bill. Payment is never asked for before care.
+      await chargeCheckIn(session, patient.id, v.id, service);
       try {
         localStorage.setItem(SERVICE_KEY, service.trim());
       } catch {
@@ -333,7 +346,17 @@ function CheckInSheet({ patient, onClose, onDone }: { patient: LocalPatient; onC
           />
         </Field>
         <Field label={t("visit.service")}>
-          <input value={service} onChange={(e) => setService(e.target.value)} required maxLength={80} />
+          {services.length ? (
+            <select value={service} onChange={(e) => setService(e.target.value)}>
+              {services.map((s) => (
+                <option key={s.id} value={s.name}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input value={service} onChange={(e) => setService(e.target.value)} required maxLength={80} />
+          )}
         </Field>
         <Field label={t("visit.complaint")} hint={t("common.optional")}>
           <input value={complaint} onChange={(e) => setComplaint(e.target.value)} maxLength={300} />

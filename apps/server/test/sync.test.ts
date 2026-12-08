@@ -115,7 +115,7 @@ suite("push and pull", () => {
     const item = { id: itemId, code: "GLOVE", nameHt: "Gan", nameFr: "Gants", unit: "bwat", category: null, minStock: 2, active: true, updatedAt: now() };
     const m = { id: randomUUID(), itemId, type: "receive" as const, quantity: 10, lot: "A", expiryDate: "2027-12-31", location: null, patientId: null, at: now(), by: nurse.id, note: null };
 
-    const res = await pushChanges(db, ctx, { patients: [p], visits: [], observations: [o], escalations: [e], items: [item], movements: [m] });
+    const res = await pushChanges(db, ctx, { patients: [p], visits: [], observations: [o], escalations: [e], items: [item], movements: [m], charges: [], payments: [], closings: [] });
     expect(res.rejected).toEqual([]);
     expect(res.accepted.sort()).toEqual([p.id, o.id, e.id, itemId, m.id].sort());
 
@@ -125,7 +125,7 @@ suite("push and pull", () => {
     expect(stored.deviceMewsTotal).toBe(0);
 
     // Pushing the same batch again is harmless (idempotent).
-    const again = await pushChanges(db, ctx, { patients: [p], visits: [], observations: [o], escalations: [e], items: [item], movements: [m] });
+    const again = await pushChanges(db, ctx, { patients: [p], visits: [], observations: [o], escalations: [e], items: [item], movements: [m], charges: [], payments: [], closings: [] });
     expect(again.rejected).toEqual([]);
     expect(await db.observation.count({ where: { id: o.id } })).toBe(1);
     expect(await db.stockMovement.count({ where: { itemId } })).toBe(1);
@@ -383,5 +383,99 @@ suite("registration and visits", () => {
     const o = { ...observation(p2.id, one.nurse.id), visitId: own.id }; // visit of a different patient
     await pushChanges(db, { facilityId: one.facility.id, deviceId: randomUUID() }, { ...emptyPush(), patients: [p2], observations: [o] });
     expect((await db.observation.findUniqueOrThrow({ where: { id: o.id } })).visitId).toBeNull();
+  });
+});
+
+suite("billing", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+
+  const charge = (patientId: string, by: string, over: Record<string, unknown> = {}) => ({
+    id: randomUUID(), patientId, visitId: null, priceId: null, itemId: null, code: "CONS-GEN", description: "Konsiltasyon jeneral",
+    quantity: 1, unitPrice: 50000, amount: 50000, source: "checkin" as const, voidsId: null, reason: null, createdAt: now(), createdBy: by, ...over,
+  });
+  const payment = (patientId: string, by: string, over: Record<string, unknown> = {}) => ({
+    id: randomUUID(), patientId, visitId: null, amount: 50000, method: "cash" as const, reference: null, receiptNo: "R-TEST-00001",
+    voidsId: null, reason: null, createdAt: now(), createdBy: by, ...over,
+  });
+
+  it("stores charges, payments and closings once, and sends them and the price list to every tablet", async () => {
+    const { facility, nurse } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const price = await db.servicePrice.create({ data: { id: randomUUID(), facilityId: facility.id, code: "CONS-GEN", name: "Konsiltasyon jeneral", category: "consultation", price: 50000, updatedAt: new Date() } });
+    const p = patient(nurse.id, { ward: "" });
+    const c = charge(p.id, nurse.id, { priceId: price.id });
+    const pay = payment(p.id, nurse.id, { amount: 20000, method: "moncash", reference: "MC-778899" });
+    const closing = { id: randomUUID(), from: now(), to: now(), expected: { cash: 0, moncash: 20000 }, countedCash: 0, note: null, createdAt: now(), createdBy: nurse.id };
+    const body = { ...emptyPush(), patients: [p], charges: [c], payments: [pay], closings: [closing] };
+    expect((await pushChanges(db, ctx, body)).rejected).toEqual([]);
+    // Sent twice (lost reply): still stored once.
+    expect((await pushChanges(db, ctx, body)).rejected).toEqual([]);
+    expect(await db.charge.count({ where: { facilityId: facility.id } })).toBe(1);
+    expect(await db.payment.count({ where: { facilityId: facility.id } })).toBe(1);
+
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.prices?.[0]).toMatchObject({ code: "CONS-GEN", price: 50000 });
+    expect(pulled.changes.charges?.[0]).toMatchObject({ id: c.id, amount: 50000 });
+    expect(pulled.changes.payments?.[0]).toMatchObject({ id: pay.id, reference: "MC-778899" });
+    expect(pulled.changes.closings?.[0]).toMatchObject({ id: closing.id, expected: { moncash: 20000 } });
+  });
+
+  it("cancels a line only once, for its exact amount, with a reason", async () => {
+    const { facility, nurse } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    const c = charge(p.id, nurse.id);
+    const voidLine = (over: Record<string, unknown>) => charge(p.id, nurse.id, { quantity: -1, amount: -50000, voidsId: c.id, reason: "Erè", ...over });
+
+    // The cancellation arrives before the line it cancels: try again later.
+    const early = voidLine({});
+    expect((await pushChanges(db, ctx, { ...emptyPush(), patients: [p], charges: [early] })).rejected).toEqual([{ id: early.id, reason: "unknown_charge", retryable: true }]);
+
+    const noReason = voidLine({ reason: null });
+    const wrongAmount = voidLine({ amount: -10000 });
+    const res = await pushChanges(db, ctx, { ...emptyPush(), charges: [early, c, noReason, wrongAmount] });
+    expect(res.rejected.map((r) => [r.id, r.reason])).toEqual([
+      [noReason.id, "bad_void"],
+      [wrongAmount.id, "bad_void"],
+    ]);
+    const twice = voidLine({});
+    expect((await pushChanges(db, ctx, { ...emptyPush(), charges: [twice] })).rejected[0]?.reason).toBe("bad_void");
+    const lines = await db.charge.findMany({ where: { patientId: p.id } });
+    expect(lines.reduce((s, l) => s + l.amount, 0)).toBe(0);
+  });
+
+  it("refuses arithmetic that does not add up, waivers without a reason, and mobile money without a number", async () => {
+    const { facility, nurse } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    const badSum = charge(p.id, nurse.id, { quantity: 2, unitPrice: 2500, amount: 9999 });
+    const waiver = payment(p.id, nurse.id, { method: "waiver" });
+    const mc = payment(p.id, nurse.id, { method: "moncash" });
+    const zero = payment(p.id, nurse.id, { amount: 0 });
+    const res = await pushChanges(db, ctx, { ...emptyPush(), patients: [p], charges: [badSum], payments: [waiver, mc, zero] });
+    expect(res.rejected.map((r) => r.reason)).toEqual(["invalid", "invalid", "invalid", "invalid"]);
+    expect(res.rejected.every((r) => !r.retryable)).toBe(true);
+  });
+
+  it("keeps money records inside their facility", async () => {
+    const one = await makeFacility(db);
+    const two = await makeFacility(db);
+    const p = patient(one.nurse.id, { ward: "" });
+    await pushChanges(db, { facilityId: one.facility.id, deviceId: randomUUID() }, { ...emptyPush(), patients: [p] });
+    const res = await pushChanges(db, { facilityId: two.facility.id, deviceId: randomUUID() }, { ...emptyPush(), charges: [charge(p.id, two.nurse.id)], payments: [payment(p.id, two.nurse.id)] });
+    expect(res.rejected.map((r) => r.reason)).toEqual(["unknown_patient", "unknown_patient"]);
+  });
+
+  it("a device edit of an item never changes its price", async () => {
+    const { facility, nurse } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const item = await db.item.create({ data: { id: randomUUID(), facilityId: facility.id, code: "AMOX", nameHt: "Amoksisilin", nameFr: "Amoxicilline", unit: "kapsil", price: 2500, updatedAt: new Date(Date.now() - 60_000) } });
+    await pushChanges(db, ctx, { ...emptyPush(), items: [{ id: item.id, code: "AMOX", nameHt: "Amoksisilin 500", nameFr: "Amoxicilline 500", unit: "kapsil", category: null, minStock: 10, active: true, price: 1, updatedAt: now() }] });
+    expect(await db.item.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ nameHt: "Amoksisilin 500", price: 2500 });
+    void nurse;
   });
 });

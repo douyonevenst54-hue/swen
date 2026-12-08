@@ -20,6 +20,7 @@ enum Role {
   pharmacy
   supervisor
   reception
+  cashier
 }
 
 model Facility {
@@ -45,6 +46,10 @@ model Facility {
   movements       StockMovement[]
   cabinets        Cabinet[]
   equipment       Equipment[]
+  prices          ServicePrice[]
+  charges         Charge[]
+  payments        Payment[]
+  closings        CashClosing[]
 }
 
 model Device {
@@ -266,6 +271,8 @@ model Item {
   category   String?
   minStock   Int      @default(0)
   active     Boolean  @default(true)
+  /// Price per unit in centimes, when billed to patients.
+  price      Int?
   updatedAt  DateTime
   seq        BigInt   @default(0)
 
@@ -347,4 +354,104 @@ model Equipment {
 
   @@unique([facilityId, code])
   @@index([facilityId, seq])
+}
+
+// ---- Billing ------------------------------------------------------------------
+// Amounts are integers in centimes (1 HTG = 100 centimes).
+
+/// The facility's price list. Managed on the dashboard; tablets read it.
+model ServicePrice {
+  id         String   @id @db.Uuid
+  facilityId String   @db.Uuid
+  code       String
+  name       String
+  /// consultation | lab | imaging | procedure | bed | medicine | supply | other
+  category   String
+  price      Int
+  active     Boolean  @default(true)
+  updatedAt  DateTime
+  seq        BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, code])
+  @@index([facilityId, seq])
+}
+
+/// One line on a patient's bill. Append-only: cancelled by a line with voidsId.
+model Charge {
+  id          String   @id @db.Uuid
+  facilityId  String   @db.Uuid
+  patientId   String   @db.Uuid
+  visitId     String?  @db.Uuid
+  priceId     String?  @db.Uuid
+  itemId      String?  @db.Uuid
+  code        String
+  description String
+  quantity    Int
+  unitPrice   Int
+  amount      Int
+  /// checkin | pharmacy | manual
+  source      String
+  voidsId     String?  @db.Uuid
+  reason      String?
+  createdAt   DateTime
+  createdBy   String   @db.Uuid
+  deviceId    String?  @db.Uuid
+  receivedAt  DateTime @default(now())
+  seq         BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+  @@index([facilityId, createdAt])
+}
+
+/// Money received or a fee waived. Append-only: cancelled by a record with voidsId.
+model Payment {
+  id         String   @id @db.Uuid
+  facilityId String   @db.Uuid
+  patientId  String   @db.Uuid
+  visitId    String?  @db.Uuid
+  amount     Int
+  /// cash | moncash | natcash | card | transfer | waiver
+  method     String
+  reference  String?
+  receiptNo  String
+  voidsId    String?  @db.Uuid
+  reason     String?
+  createdAt  DateTime
+  createdBy  String   @db.Uuid
+  deviceId   String?  @db.Uuid
+  receivedAt DateTime @default(now())
+  seq        BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+  @@index([facilityId, createdAt])
+}
+
+/// A cashier's end-of-day count. Append-only.
+model CashClosing {
+  id          String   @id @db.Uuid
+  facilityId  String   @db.Uuid
+  from        DateTime
+  to          DateTime
+  /// Recorded totals per payment method, in centimes.
+  expected    Json
+  countedCash Int
+  note        String?
+  createdAt   DateTime
+  createdBy   String   @db.Uuid
+  deviceId    String?  @db.Uuid
+  receivedAt  DateTime @default(now())
+  seq         BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([facilityId, createdAt])
 }

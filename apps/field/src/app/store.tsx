@@ -65,6 +65,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [device, setDevice] = useState<DeviceRegistration | null>(null);
   const [roster, setRoster] = useState<Staff[]>([]);
   const [session, setSession] = useState<Session | null>(null);
+  const lastStaffRef = useRef<string | null>(null);
   const [mews, setMews] = useState<MewsConfig>(resolveMewsConfig(null));
   const [lockReason, setLockReason] = useState<AppState["lockReason"]>(null);
   const [dataVersion, setDataVersion] = useState(0);
@@ -178,6 +179,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setPhase("locked");
       },
       onUnlocked: (s) => {
+        // Someone else takes over the tablet: start on their own home screen, not on
+        // the last person's page. The same person coming back keeps their place.
+        if (lastStaffRef.current && lastStaffRef.current !== s.staff.id && window.location.hash !== "#/") window.location.hash = "#/";
+        lastStaffRef.current = s.staff.id;
         setSession(s);
         setLockReason(null);
         setPhase("unlocked");

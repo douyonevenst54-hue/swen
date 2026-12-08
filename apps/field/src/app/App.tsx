@@ -6,6 +6,10 @@ import { ItemView } from "../screens/ItemView";
 import { PatientForm } from "../screens/PatientForm";
 import { PatientView } from "../screens/PatientView";
 import { Queue } from "../screens/Queue";
+import { Bill } from "../screens/Bill";
+import { CashClose } from "../screens/CashClose";
+import { Cashier } from "../screens/Cashier";
+import { Receipt } from "../screens/Receipt";
 import { Triage } from "../screens/Triage";
 import { RecordVitals } from "../screens/RecordVitals";
 import { Settings } from "../screens/Settings";
@@ -33,6 +37,9 @@ function Unlocked({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: (
   const [a, b, c] = path;
   const year = Number(query.get("year"));
   if (a === "register") return <PatientForm mode="desk" prefillName={query.get("name")} prefillYear={year > 1900 ? year : null} />;
+  if (a === "cashier") return b === "close" ? <CashClose /> : <Cashier />;
+  if (a === "receipt" && b) return <Receipt paymentId={b} />;
+  if (a === "patient" && b && c === "bill") return <Bill patientId={b} />;
   if (a === "queue") return <Queue key={query.get("checkin") ?? ""} checkInId={query.get("checkin")} />;
   if (a === "visit" && b && c === "triage") return <Triage visitId={b} />;
   if (a === "patient" && b === "new") return <PatientForm />;
@@ -46,5 +53,6 @@ function Unlocked({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: (
   if (a === "settings") return <Settings updateReady={updateReady} onUpdate={onUpdate} />;
   if (a === "ward") return <Ward />;
   // Home: the front desk and doctors start at the queue, nurses on the ward.
+  if (session.staff.role === "cashier") return <Cashier />;
   return session.staff.role === "reception" || session.staff.role === "doctor" ? <Queue /> : <Ward />;
 }

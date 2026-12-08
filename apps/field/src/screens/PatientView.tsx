@@ -5,6 +5,8 @@ import { go } from "../app/router";
 import { useApp, useSession } from "../app/store";
 import type { EscalationRow, ObservationRow } from "../lib/db";
 import type { VisitRow } from "../lib/db";
+import { billFor, canHandleMoney } from "../lib/billing";
+import { formatHtg } from "@swen/core";
 import { escalationsFor, getPatient, listEquipment, observationsFor, openVisitFor, scoreFor, setDischarged, type LocalPatient } from "../lib/repo";
 
 const v = (n: number | null | undefined, digits = 0) => (n == null ? "—" : n.toFixed(digits));
@@ -17,6 +19,12 @@ export function PatientView({ id }: { id: string }) {
   const [esc, setEsc] = useState<EscalationRow[]>([]);
   const [equipment, setEquipment] = useState<Map<string, { code: string }>>(new Map());
   const [visit, setVisit] = useState<VisitRow | undefined>(undefined);
+  const money = canHandleMoney(session.staff.role);
+  const [balance, setBalance] = useState<number | null>(null);
+  useEffect(() => {
+    // Amounts are shown only to the cash desk; clinicians never see money.
+    if (money) void billFor(id).then((b) => setBalance(b.summary.balance));
+  }, [id, money, dataVersion]);
 
   useEffect(() => {
     void Promise.all([getPatient(session, id), observationsFor(id), escalationsFor(id), listEquipment(), openVisitFor(id)]).then(([p, o, e, eq, v]) => {
@@ -83,6 +91,12 @@ export function PatientView({ id }: { id: string }) {
               {t("checkin.title")}
             </button>
           )
+        )}
+        {money && (
+          <a className="btn btn-quiet" href={`#/patient/${patient.id}/bill`}>
+            {t("bill.open")}
+            {balance ? ` · ${formatHtg(balance)}` : ""}
+          </a>
         )}
         <IdentityPanel p={patient} />
 

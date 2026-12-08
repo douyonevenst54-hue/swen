@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Banner, Field, TopBar } from "../app/components";
 import { useApp, useSession } from "../app/store";
 import { localDb, type MovementRow } from "../lib/db";
+import { chargeDispensed } from "../lib/billing";
 import { addMovements, listPatients, movementsFor, type LocalPatient } from "../lib/repo";
 import { itemName } from "./Inventory";
 
@@ -59,6 +60,8 @@ export function ItemView({ id }: { id: string }) {
       inputs = [{ ...base, quantity, lot: lot.trim() || null, expiryDate: expiry || null }];
     }
     await addMovements(session, inputs);
+    // Medicines given to a patient go on their bill (items with a price only).
+    if (type === "dispense" && patientId) await chargeDispensed(session, patientId, [{ item, quantity }]);
     changed();
     setQty("");
     setLot("");
@@ -146,7 +149,8 @@ export function ItemView({ id }: { id: string }) {
                 <option value="">—</option>
                 {patients.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.familyName} {p.givenName} · {p.ward}
+                    {p.familyName} {p.givenName}
+                    {p.ward ? ` · ${p.ward}` : p.number ? ` · ${p.number}` : ""}
                     {p.bed ? ` ${p.bed}` : ""}
                   </option>
                 ))}

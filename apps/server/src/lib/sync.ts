@@ -20,6 +20,11 @@ import {
   type Staff,
   type StockMovement,
   type Visit,
+  type ServicePrice,
+  type Charge,
+  type Payment,
+  type CashClosing,
+  NEEDS_REFERENCE,
 } from "@swen/core";
 import type { Db } from "./db";
 
@@ -353,6 +358,144 @@ export async function pushChanges(db: Db, ctx: DeviceContext, body: PushRequest,
       }
       if (toCreate.length) await tx.stockMovement.createMany({ data: toCreate, skipDuplicates: true });
     }
+
+    // ---- Billing (append-only) -----------------------------------------------
+    // A bill never blocks care: these records only describe money.
+    if (body.charges.length || body.payments.length) {
+      const patientIds = [...new Set([...body.charges, ...body.payments].map((r) => r.patientId))];
+      const patientsHere = new Set((await tx.patient.findMany({ where: { facilityId: ctx.facilityId, id: { in: patientIds } }, select: { id: true } })).map((p) => p.id));
+      const visitIds = [...new Set([...body.charges, ...body.payments].map((r) => r.visitId).filter((x): x is string => !!x))];
+      const visitPatient = new Map(
+        visitIds.length ? (await tx.visit.findMany({ where: { facilityId: ctx.facilityId, id: { in: visitIds } }, select: { id: true, patientId: true } })).map((v) => [v.id, v.patientId]) : [],
+      );
+      const priceIds = [...new Set(body.charges.map((c) => c.priceId).filter((x): x is string => !!x))];
+      const pricesHere = new Set(priceIds.length ? (await tx.servicePrice.findMany({ where: { facilityId: ctx.facilityId, id: { in: priceIds } }, select: { id: true } })).map((x) => x.id) : []);
+      const itemIds = [...new Set(body.charges.map((c) => c.itemId).filter((x): x is string => !!x))];
+      const itemsHere = new Set(itemIds.length ? (await tx.item.findMany({ where: { facilityId: ctx.facilityId, id: { in: itemIds } }, select: { id: true } })).map((x) => x.id) : []);
+      const linkVisit = (r: { visitId?: string | null; patientId: string }) => (r.visitId && visitPatient.get(r.visitId) === r.patientId ? r.visitId : null);
+
+      // Charges: originals before the lines that cancel them.
+      const charges = [...body.charges].sort((a, b) => Number(!!a.voidsId) - Number(!!b.voidsId));
+      const knownCharges = new Map(
+        (await tx.charge.findMany({ where: { facilityId: ctx.facilityId, OR: [{ id: { in: charges.map((c) => c.id) } }, { id: { in: charges.map((c) => c.voidsId).filter((x): x is string => !!x) } }] }, select: { id: true, patientId: true, amount: true, quantity: true, voidsId: true } })).map((c) => [c.id, c]),
+      );
+      const voidedCharges = new Set(
+        (await tx.charge.findMany({ where: { facilityId: ctx.facilityId, voidsId: { in: charges.map((c) => c.voidsId).filter((x): x is string => !!x) } }, select: { voidsId: true } })).map((c) => c.voidsId!),
+      );
+      const chargesHere = new Set((await tx.charge.findMany({ where: { id: { in: charges.map((c) => c.id) } }, select: { id: true } })).map((c) => c.id));
+      for (const c of charges) {
+        if (chargesHere.has(c.id)) {
+          accepted.push(c.id);
+          continue;
+        }
+        if (!patientsHere.has(c.patientId)) {
+          reject(rejected, c.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(c.createdBy)) {
+          reject(rejected, c.id, "unknown_staff");
+          continue;
+        }
+        if (c.priceId && !pricesHere.has(c.priceId)) {
+          reject(rejected, c.id, "unknown_price");
+          continue;
+        }
+        if (c.voidsId) {
+          const original = knownCharges.get(c.voidsId);
+          if (!original) {
+            reject(rejected, c.id, "unknown_charge"); // may still be on its way
+            continue;
+          }
+          if (original.voidsId || original.patientId !== c.patientId || voidedCharges.has(c.voidsId) || c.amount !== -original.amount || !c.reason?.trim()) {
+            reject(rejected, c.id, "bad_void");
+            continue;
+          }
+        } else if (c.quantity <= 0 || c.amount !== c.quantity * c.unitPrice) {
+          reject(rejected, c.id, "invalid");
+          continue;
+        }
+        const row = {
+          id: c.id, facilityId: ctx.facilityId, patientId: c.patientId, visitId: linkVisit(c), priceId: c.priceId ?? null,
+          itemId: c.itemId && itemsHere.has(c.itemId) ? c.itemId : null, code: c.code, description: c.description,
+          quantity: c.quantity, unitPrice: c.unitPrice, amount: c.amount, source: c.source, voidsId: c.voidsId ?? null,
+          reason: c.reason?.trim() || null, createdAt: clampFuture(c.createdAt, now), createdBy: c.createdBy, deviceId: ctx.deviceId,
+        };
+        await tx.charge.create({ data: row });
+        knownCharges.set(c.id, { id: c.id, patientId: c.patientId, amount: c.amount, quantity: c.quantity, voidsId: c.voidsId ?? null });
+        if (c.voidsId) voidedCharges.add(c.voidsId);
+        accepted.push(c.id);
+      }
+
+      // Payments: originals before the records that cancel them.
+      const payments = [...body.payments].sort((a, b) => Number(!!a.voidsId) - Number(!!b.voidsId));
+      const knownPayments = new Map(
+        (await tx.payment.findMany({ where: { facilityId: ctx.facilityId, OR: [{ id: { in: payments.map((p) => p.id) } }, { id: { in: payments.map((p) => p.voidsId).filter((x): x is string => !!x) } }] }, select: { id: true, patientId: true, amount: true, method: true, voidsId: true } })).map((p) => [p.id, p]),
+      );
+      const voidedPayments = new Set(
+        (await tx.payment.findMany({ where: { facilityId: ctx.facilityId, voidsId: { in: payments.map((p) => p.voidsId).filter((x): x is string => !!x) } }, select: { voidsId: true } })).map((p) => p.voidsId!),
+      );
+      const alreadyHere = new Set((await tx.payment.findMany({ where: { id: { in: payments.map((p) => p.id) } }, select: { id: true } })).map((p) => p.id));
+      for (const p of payments) {
+        if (alreadyHere.has(p.id)) {
+          accepted.push(p.id);
+          continue;
+        }
+        if (!patientsHere.has(p.patientId)) {
+          reject(rejected, p.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(p.createdBy)) {
+          reject(rejected, p.id, "unknown_staff");
+          continue;
+        }
+        if (p.voidsId) {
+          const original = knownPayments.get(p.voidsId);
+          if (!original) {
+            reject(rejected, p.id, "unknown_payment");
+            continue;
+          }
+          if (original.voidsId || original.patientId !== p.patientId || voidedPayments.has(p.voidsId) || p.amount !== -original.amount || p.method !== original.method || !p.reason?.trim()) {
+            reject(rejected, p.id, "bad_void");
+            continue;
+          }
+        } else if (p.amount <= 0 || (p.method === "waiver" && !p.reason?.trim()) || (NEEDS_REFERENCE.has(p.method) && !p.reference?.trim())) {
+          reject(rejected, p.id, "invalid");
+          continue;
+        }
+        await tx.payment.create({
+          data: {
+            id: p.id, facilityId: ctx.facilityId, patientId: p.patientId, visitId: linkVisit(p), amount: p.amount, method: p.method,
+            reference: p.reference?.trim() || null, receiptNo: p.receiptNo, voidsId: p.voidsId ?? null, reason: p.reason?.trim() || null,
+            createdAt: clampFuture(p.createdAt, now), createdBy: p.createdBy, deviceId: ctx.deviceId,
+          },
+        });
+        knownPayments.set(p.id, { id: p.id, patientId: p.patientId, amount: p.amount, method: p.method, voidsId: p.voidsId ?? null });
+        if (p.voidsId) voidedPayments.add(p.voidsId);
+        accepted.push(p.id);
+      }
+    }
+
+    // ---- Cash closings (append-only) -----------------------------------------
+    if (body.closings.length) {
+      const known = new Set((await tx.cashClosing.findMany({ where: { id: { in: body.closings.map((c) => c.id) } }, select: { id: true } })).map((c) => c.id));
+      for (const c of body.closings) {
+        if (known.has(c.id)) {
+          accepted.push(c.id);
+          continue;
+        }
+        if (!staffIds.has(c.createdBy)) {
+          reject(rejected, c.id, "unknown_staff");
+          continue;
+        }
+        await tx.cashClosing.create({
+          data: {
+            id: c.id, facilityId: ctx.facilityId, from: d(c.from), to: clampFuture(c.to, now), expected: c.expected, countedCash: c.countedCash,
+            note: c.note?.trim() || null, createdAt: clampFuture(c.createdAt, now), createdBy: c.createdBy, deviceId: ctx.deviceId,
+          },
+        });
+        accepted.push(c.id);
+      }
+    }
   });
 
   return { accepted, rejected, serverTime: now.toISOString() };
@@ -445,8 +588,34 @@ export const toEscalation = (e: { id: string; observationId: string; patientId: 
   id: e.id, observationId: e.observationId, patientId: e.patientId, action: e.action as Escalation["action"], at: iso(e.at), by: e.by, note: e.note,
 });
 
-export const toItem = (i: { id: string; code: string; nameHt: string; nameFr: string; unit: string; category: string | null; minStock: number; active: boolean; updatedAt: Date }): Item => ({
-  id: i.id, code: i.code, nameHt: i.nameHt, nameFr: i.nameFr, unit: i.unit, category: i.category, minStock: i.minStock, active: i.active, updatedAt: iso(i.updatedAt),
+export const toItem = (i: { id: string; code: string; nameHt: string; nameFr: string; unit: string; category: string | null; minStock: number; active: boolean; price: number | null; updatedAt: Date }): Item => ({
+  id: i.id, code: i.code, nameHt: i.nameHt, nameFr: i.nameFr, unit: i.unit, category: i.category, minStock: i.minStock, active: i.active, price: i.price, updatedAt: iso(i.updatedAt),
+});
+
+export const toPrice = (p: { id: string; code: string; name: string; category: string; price: number; active: boolean; updatedAt: Date }): ServicePrice => ({
+  id: p.id, code: p.code, name: p.name, category: p.category as ServicePrice["category"], price: p.price, active: p.active, updatedAt: iso(p.updatedAt),
+});
+
+export const toCharge = (c: {
+  id: string; patientId: string; visitId: string | null; priceId: string | null; itemId: string | null; code: string; description: string;
+  quantity: number; unitPrice: number; amount: number; source: string; voidsId: string | null; reason: string | null; createdAt: Date; createdBy: string;
+}): Charge => ({
+  id: c.id, patientId: c.patientId, visitId: c.visitId, priceId: c.priceId, itemId: c.itemId, code: c.code, description: c.description,
+  quantity: c.quantity, unitPrice: c.unitPrice, amount: c.amount, source: c.source as Charge["source"], voidsId: c.voidsId, reason: c.reason,
+  createdAt: iso(c.createdAt), createdBy: c.createdBy,
+});
+
+export const toPayment = (p: {
+  id: string; patientId: string; visitId: string | null; amount: number; method: string; reference: string | null; receiptNo: string;
+  voidsId: string | null; reason: string | null; createdAt: Date; createdBy: string;
+}): Payment => ({
+  id: p.id, patientId: p.patientId, visitId: p.visitId, amount: p.amount, method: p.method as Payment["method"], reference: p.reference,
+  receiptNo: p.receiptNo, voidsId: p.voidsId, reason: p.reason, createdAt: iso(p.createdAt), createdBy: p.createdBy,
+});
+
+export const toClosing = (c: { id: string; from: Date; to: Date; expected: unknown; countedCash: number; note: string | null; createdAt: Date; createdBy: string }): CashClosing => ({
+  id: c.id, from: iso(c.from), to: iso(c.to), expected: (c.expected ?? {}) as CashClosing["expected"], countedCash: c.countedCash, note: c.note,
+  createdAt: iso(c.createdAt), createdBy: c.createdBy,
 });
 
 export const toMovement = (m: {
@@ -475,7 +644,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
 
   // All reads must come from ONE snapshot. Otherwise a push committing between
   // two queries could put a later seq in this page and an earlier one in no page.
-  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment] = await db.$transaction(
+  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings] = await db.$transaction(
     async (tx) => [
       await tx.facility.findUniqueOrThrow({ where: { id: facilityId }, select: { id: true, name: true, mewsConfig: true } }),
       await listStaff(tx, facilityId),
@@ -486,6 +655,10 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
       await tx.item.findMany({ where, ...page }),
       await tx.stockMovement.findMany({ where, ...page }),
       await tx.equipment.findMany({ where, ...page }),
+      await tx.servicePrice.findMany({ where, ...page }),
+      await tx.charge.findMany({ where, ...page }),
+      await tx.payment.findMany({ where, ...page }),
+      await tx.cashClosing.findMany({ where, ...page }),
     ] as const,
     { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 },
   );
@@ -497,7 +670,11 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     | { seq: bigint; kind: "escalations"; v: Escalation }
     | { seq: bigint; kind: "items"; v: Item }
     | { seq: bigint; kind: "movements"; v: StockMovement }
-    | { seq: bigint; kind: "equipment"; v: Equipment };
+    | { seq: bigint; kind: "equipment"; v: Equipment }
+    | { seq: bigint; kind: "prices"; v: ServicePrice }
+    | { seq: bigint; kind: "charges"; v: Charge }
+    | { seq: bigint; kind: "payments"; v: Payment }
+    | { seq: bigint; kind: "closings"; v: CashClosing };
 
   const all: Tagged[] = [
     ...patients.map((r) => ({ seq: r.seq, kind: "patients" as const, v: toPatient(r) })),
@@ -507,10 +684,14 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     ...items.map((r) => ({ seq: r.seq, kind: "items" as const, v: toItem(r) })),
     ...movements.map((r) => ({ seq: r.seq, kind: "movements" as const, v: toMovement(r) })),
     ...equipment.map((r) => ({ seq: r.seq, kind: "equipment" as const, v: toEquipment(r) })),
+    ...prices.map((r) => ({ seq: r.seq, kind: "prices" as const, v: toPrice(r) })),
+    ...charges.map((r) => ({ seq: r.seq, kind: "charges" as const, v: toCharge(r) })),
+    ...payments.map((r) => ({ seq: r.seq, kind: "payments" as const, v: toPayment(r) })),
+    ...closings.map((r) => ({ seq: r.seq, kind: "closings" as const, v: toClosing(r) })),
   ].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
 
   const taken = all.slice(0, limit);
-  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [] };
+  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [] };
   for (const t of taken) (changes[t.kind] as unknown[]).push(t.v);
 
   return {

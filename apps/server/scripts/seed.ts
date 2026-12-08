@@ -21,6 +21,7 @@ const STAFF = [
   { name: "Doktè Demo", role: "doctor" as const, pin: "222222" },
   { name: "Famasi Demo", role: "pharmacy" as const, pin: "333333" },
   { name: "Resepsyon Demo", role: "reception" as const, pin: "444444" },
+  { name: "Kesye Demo", role: "cashier" as const, pin: "555555" },
 ];
 
 // Code, Kreyòl, French, unit, category, minimum
@@ -65,6 +66,24 @@ async function main() {
     });
   }
   console.log(`Items: ${ITEMS.length}`);
+
+  // Example prices, in centimes, so billing can be tried. Replace them with the
+  // facility's own price list on the dashboard (Billing).
+  const PRICES: [string, string, string, number][] = [
+    ["CONS-GEN", "Konsiltasyon jeneral", "consultation", 50_000],
+    ["CONS-PED", "Konsiltasyon pedyatri", "consultation", 50_000],
+    ["CONS-PRE", "Konsiltasyon prenatal", "consultation", 25_000],
+    ["URG", "Ijans", "consultation", 100_000],
+    ["LAB-HB", "Emoglobin", "lab", 25_000],
+    ["LAB-MAL", "Tès malarya rapid", "lab", 20_000],
+    ["PANS", "Pansman", "procedure", 30_000],
+    ["BED-DAY", "Jou kabann", "bed", 150_000],
+  ];
+  for (const [code, name, category, price] of PRICES) {
+    const exists = await db.servicePrice.findFirst({ where: { facilityId: facility.id, code } });
+    if (!exists) await db.servicePrice.create({ data: { id: randomUUID(), facilityId: facility.id, code, name, category, price, updatedAt: new Date() } });
+  }
+  console.log(`Prices: ${PRICES.length} (examples, change them on the dashboard)`);
 
   const { code, expiresAt } = await createSetupCode(db as never, facility.id);
   console.log(`\nDevice setup code: ${code}  (expires ${expiresAt.toISOString()})`);

@@ -110,7 +110,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .bottomnav {
   position: fixed; inset: auto 0 0 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   background: var(--surface); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -403,3 +403,49 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .identity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 0; }
 .identity-grid dt { font-size: 0.75rem; color: var(--muted); }
 .identity-grid dd { margin: 0; }
+
+/* ---- Cash desk, bill, receipt ------------------------------------------- */
+.section-title { font-size: 1rem; margin: 16px 0 8px; }
+.amount { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; text-align: right; }
+.block { display: block; }
+.plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.plain-list li > a, .plain-list li > button, .plain-list li.row-between {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%;
+  padding: 10px 4px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none;
+  background: none; border-left: 0; border-right: 0; border-top: 0; font: inherit; text-align: left; cursor: pointer;
+}
+.price-pick { max-height: 50vh; overflow-y: auto; }
+.money-row { grid-template-columns: 1fr auto; }
+.money-row .amount { font-size: 1.15rem; }
+.money-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 0; }
+.money-grid div { background: var(--wall); border-radius: var(--radius-sm); padding: 8px 10px; }
+.money-grid dt { font-size: 0.8rem; color: var(--muted); }
+.money-grid dd { margin: 0; font-weight: 700; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.amount-input { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bill-table { width: 100%; border-collapse: collapse; }
+.bill-table td { padding: 8px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.bill-table td.amount { width: 1%; }
+.bill-table tr.cancelled td:first-child, .bill-table tr.cancelled .amount { text-decoration: line-through; color: var(--muted); }
+.bill-totals { display: grid; gap: 4px; margin: 12px 0 0; }
+.bill-totals div { display: flex; justify-content: space-between; }
+.bill-totals dd { margin: 0; font-variant-numeric: tabular-nums; }
+.bill-totals .grand { border-top: 2px solid var(--ink); padding-top: 6px; font-size: 1.2rem; font-weight: 700; }
+
+.receipt { background: #fff; color: #000; border: 1px dashed var(--line); border-radius: var(--radius-sm); padding: 16px; max-width: 360px; margin: 0 auto; font-variant-numeric: tabular-nums; }
+.receipt header { display: grid; gap: 2px; text-align: center; border-bottom: 1px dashed #999; padding-bottom: 8px; margin-bottom: 8px; }
+.receipt dl { display: grid; gap: 6px; margin: 0; }
+.receipt dl div { display: flex; justify-content: space-between; gap: 12px; }
+.receipt dt { color: #444; }
+.receipt dd { margin: 0; text-align: right; }
+.receipt .grand { font-size: 1.25rem; font-weight: 700; border-top: 1px dashed #999; padding-top: 6px; }
+.receipt footer { margin-top: 10px; text-align: center; font-size: 0.85rem; color: #444; }
+.receipt-void { text-align: center; font-weight: 700; font-size: 1.3rem; letter-spacing: 0.1em; border: 3px solid #000; padding: 4px; }
+
+@media print {
+  .topbar, .bottomnav, .no-print, .sync-pill { display: none !important; }
+  body, .content { background: #fff !important; padding: 0 !important; }
+  .receipt { border: 0; max-width: none; }
+}
+.method-picker .segmented { grid-template-columns: repeat(3, 1fr); }
+.method-picker .segmented button { font-size: 0.95rem; padding-left: 4px; padding-right: 4px; overflow-wrap: anywhere; }
+.link-button { background: none; border: 0; padding: 4px 0; color: var(--blue); font: inherit; font-size: 0.85rem; text-decoration: underline; cursor: pointer; min-height: 32px; }

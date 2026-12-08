@@ -131,6 +131,9 @@ suite("field app UI flow (Kreyòl)", () => {
 
     // Check-in sheet opens for the new patient.
     const checkin = await screen.findByRole("dialog", { name: "Mete nan liy atant" }, { timeout: 5000 });
+    const deskPatientId = new URLSearchParams(window.location.hash.split("?")[1]).get("checkin")!;
+    // The service list comes from the price list's consultation lines.
+    expect((within(checkin).getByLabelText("Sèvis") as HTMLSelectElement).value).toBe("Konsiltasyon jeneral");
     typeInto(within(checkin).getByLabelText(/Poukisa li vini/), "Lafyèv 3 jou");
     fireEvent.click(within(checkin).getByRole("button", { name: "Mete l nan liy lan" }));
     await screen.findByRole("heading", { name: /Ap tann triyaj/ });
@@ -190,5 +193,68 @@ suite("field app UI flow (Kreyòl)", () => {
       window.location.hash = `#/patient/${patientId}`;
     });
     await waitFor(() => expect(document.querySelector(".topbar-title p")?.textContent).toMatch(/^[A-Z0-9]+-\d{6}/), { timeout: 5000 });
+    // A nurse sees no money: no bill button on the patient page.
+    expect(screen.queryByRole("link", { name: /Bòdwo/ })).toBeNull();
+
+    // ---- Cash desk: the consultation was billed at check-in ---------------------------------
+    act(() => {
+      window.location.hash = "#/ward";
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Fèmen" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Kesye Demo/ }, { timeout: 10_000 }));
+    for (const d of "555555") fireEvent.click(screen.getByRole("button", { name: d }));
+    fireEvent.click(screen.getByRole("button", { name: "Louvri" }));
+    await screen.findByRole("heading", { name: "Pasyan ki dwe" }, { timeout: 10_000 });
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}/bill`;
+    });
+    await screen.findByText("Konsiltasyon jeneral", {}, { timeout: 5000 });
+    const totals = () => document.querySelector(".bill-totals .grand")?.textContent ?? "";
+    expect(totals()).toMatch(/Rès pou peye.*500 HTG/);
+
+    // Add a lab test from the price list, then cancel it with a reason.
+    fireEvent.click(screen.getByRole("button", { name: "+ Ajoute yon liy" }));
+    const add = await screen.findByRole("dialog", { name: "Ajoute yon liy" });
+    typeInto(within(add).getByLabelText("Chèche nan lis pri yo"), "malarya");
+    fireEvent.click(within(add).getByRole("button", { name: /Tès malarya rapid/ }));
+    fireEvent.click(within(add).getByRole("button", { name: /Ajoute yon liy · 200 HTG/ }));
+    await waitFor(() => expect(totals()).toMatch(/700 HTG/));
+    const labRow = screen.getByText("Tès malarya rapid").closest("tr")!;
+    fireEvent.click(within(labRow).getByRole("button", { name: "Anile liy lan" }));
+    const why = await screen.findByRole("dialog", { name: "Anile liy lan" });
+    typeInto(within(why).getByLabelText(/Poukisa w ap anile/), "Tès la pa fèt");
+    fireEvent.click(within(why).getByRole("button", { name: "Anile liy lan" }));
+    await waitFor(() => expect(totals()).toMatch(/500 HTG/));
+    expect(screen.getByText(/anile: Tès la pa fèt/)).toBeTruthy();
+
+    // Pay by MonCash: the transaction number is required.
+    fireEvent.click(screen.getByRole("radio", { name: "MonCash" }));
+    const pay = screen.getByRole("button", { name: /Resevwa lajan · 500 HTG/ }) as HTMLButtonElement;
+    expect(pay.disabled).toBe(true);
+    typeInto(field(/Nimewo tranzaksyon/), "MC-48213377");
+    fireEvent.click(pay);
+    await screen.findByRole("button", { name: "Enprime" }, { timeout: 5000 });
+    const receipt = document.querySelector(".receipt")!;
+    expect(receipt.textContent).toMatch(/MonCash · MC-48213377/);
+    await waitFor(() => expect(receipt.textContent).toMatch(/Rès apre peman sa a0 HTG/));
+    expect(receipt.textContent).toMatch(/R-[0-9A-F]{6}-00001/);
+
+    // ---- End of day: MonCash recorded, no cash in the drawer: exact ---------------------------
+    act(() => {
+      window.location.hash = "#/cashier/close";
+    });
+    await screen.findByText("Sa Swen anrejistre", {}, { timeout: 5000 });
+    expect(document.querySelector(".money-grid")?.textContent).toMatch(/MonCash500 HTG/);
+    typeInto(field(/Kach ou konte/), "0");
+    expect(screen.getByText(/Diferans: Egzak/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fèmen epi anrejistre" }));
+    await screen.findByText(/Kès la fèmen/);
+
+    // Everything reaches the server.
+    act(() => {
+      window.location.hash = "#/settings";
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Senkronize kounye a" }));
+    await waitFor(() => expect(screen.getAllByText("Tout bagay anrejistre sou sèvè a").length).toBeGreaterThan(0), { timeout: 15_000 });
   });
 });
