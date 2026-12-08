@@ -17,6 +17,7 @@ import { PrescriptionPrint } from "../screens/PrescriptionPrint";
 import { CaseView, Protocol, SurveillanceList } from "../screens/Surveillance";
 import { LabList, LabPatient } from "../screens/Lab";
 import { AdmitScreen, DischargeScreen, Handover, StayPrint, StayView } from "../screens/Inpatient";
+import { BodyTag, DeathCertificate, DeathForm, DeathView, LegalCaseView, MedicoLegalCertificate, Mortuary } from "../screens/Legal";
 import { RecordVitals } from "../screens/RecordVitals";
 import { Settings } from "../screens/Settings";
 import { Unlock } from "../screens/Unlock";
@@ -55,6 +56,10 @@ function Unlocked({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: (
   if (a === "surveillance") return b ? <CaseView key={b} caseId={b} /> : <SurveillanceList />;
   if (a === "patient" && b && c === "admit") return <AdmitScreen key={b} patientId={b} visitId={query.get("visit")} />;
   if (a === "stay" && b) return c === "discharge" ? <DischargeScreen key={b} admissionId={b} /> : c === "print" ? <StayPrint key={b} admissionId={b} /> : <StayView key={b} admissionId={b} />;
+  if (a === "patient" && b && c === "death") return <DeathForm key={b} patientId={b} />;
+  if (a === "death" && b) return c === "certificate" ? <DeathCertificate key={b} deathId={b} /> : c === "tag" ? <BodyTag key={b} deathId={b} /> : <DeathView key={b} deathId={b} />;
+  if (a === "legal" && b) return c === "certificate" ? <MedicoLegalCertificate key={b} caseId={b} /> : <LegalCaseView key={b} caseId={b} />;
+  if (a === "mortuary") return <Mortuary />;
   if (a === "handover") return <Handover ward={query.get("ward")} />;
   if (a === "lab") return b ? <LabPatient key={b} patientId={b} /> : <LabList />;
   if (a === "pharmacy") return b ? <Dispense key={b} patientId={b} /> : <Pharmacy />;

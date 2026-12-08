@@ -17,7 +17,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
 
   const patient = await db().patient.findFirst({ where: { id, facilityId: facility.id } });
   if (!patient) notFound();
-  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements, labOrders, labResults, stays] = await Promise.all([
+  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements, labOrders, labResults, stays, deathRow, legalRows] = await Promise.all([
     db().observation.findMany({ where: { patientId: id }, orderBy: { recordedAt: "desc" }, take: 200 }),
     db().escalation.findMany({ where: { patientId: id }, orderBy: { at: "desc" } }),
     staffNames(db(), facility.id),
@@ -31,6 +31,8 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
     db().labOrder.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "desc" }, take: 100 }),
     db().labResult.findMany({ where: { patientId: id, facilityId: facility.id } }),
     db().admission.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { admittedAt: "desc" } }),
+    db().death.findFirst({ where: { patientId: id, facilityId: facility.id } }),
+    db().legalCase.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { openedAt: "desc" } }),
   ]);
   const labLatest = latestResults(labResults.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })));
   const labShow = (code: string, value: string, unit: string | null) => {
@@ -127,6 +129,41 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
           </div>
         )}
       </Section>
+
+      {deathRow && (
+        <Section title={t("death.certificate")}>
+          <dl className="facts">
+            <dt>{t("death.when")}</dt>
+            <dd>{fmtDateTime(deathRow.diedAt)}</dd>
+            <dt>{t("death.causeA")}</dt>
+            <dd>
+              {deathRow.causeImmediate} {deathRow.causeImmediateCode ? `(${deathRow.causeImmediateCode})` : ""}
+            </dd>
+            {deathRow.causeUnderlying && (
+              <>
+                <dt>{t("death.causeC")}</dt>
+                <dd>{deathRow.causeUnderlying}</dd>
+              </>
+            )}
+            <dt>{t("death.manner")}</dt>
+            <dd>{t(`death.manner.${deathRow.manner}` as MessageKey)}</dd>
+          </dl>
+        </Section>
+      )}
+      {legalRows.length > 0 && (
+        <Section title={t("dash.legal.title")}>
+          <ul>
+            {legalRows.map((c) => (
+              <li key={c.id}>
+                {t(c.type === "custody" ? "custody.title" : "ml.title")}
+                {c.kind ? ` · ${t(`ml.kind.${c.kind}` as MessageKey)}` : ""} · {fmtDateTime(c.openedAt)}
+                {c.closedAt ? ` → ${fmtDateTime(c.closedAt)}` : ""}
+                {c.authority ? ` · ${c.authority}` : ""}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title={t("dash.beds.stays")}>
         {stays.length === 0 ? (

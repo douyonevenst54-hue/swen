@@ -473,7 +473,7 @@ export const LabResultSchema = z.object({
 });
 export type LabResult = z.infer<typeof LabResultSchema>;
 
-export const AdmissionStatus = z.enum(["admitted", "discharged", "referred", "left"]);
+export const AdmissionStatus = z.enum(["admitted", "discharged", "referred", "left", "died"]);
 export type AdmissionStatus = z.infer<typeof AdmissionStatus>;
 export const DischargeCondition = z.enum(["improved", "unchanged", "worse"]);
 export const ReferUrgency = z.enum(["routine", "urgent", "emergency"]);
@@ -530,6 +530,119 @@ export const MedAdministrationSchema = z.object({
 });
 export type MedAdministration = z.infer<typeof MedAdministrationSchema>;
 
+export const DeathManner = z.enum(["natural", "accident", "suicide", "homicide", "undetermined", "pending"]);
+export type DeathManner = z.infer<typeof DeathManner>;
+export const DeathPlace = z.enum(["ward", "emergency", "outpatient", "arrived_dead"]);
+
+/** A death, confirmed by a doctor (last write wins: causes can be completed). */
+export const DeathSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  admissionId: uuid.nullable().optional(),
+  visitId: uuid.nullable().optional(),
+  diedAt: isoDateTime,
+  place: DeathPlace,
+  /** Cause chain: (a) immediate, (b) due to, (c) underlying, plus other significant conditions. */
+  causeImmediate: z.string().min(1).max(300),
+  causeImmediateCode: z.string().max(10).nullable().optional(),
+  causeDueTo: z.string().max(300).nullable().optional(),
+  causeUnderlying: z.string().max(300).nullable().optional(),
+  causeUnderlyingCode: z.string().max(10).nullable().optional(),
+  otherConditions: z.string().max(500).nullable().optional(),
+  manner: DeathManner,
+  note: z.string().max(1000).nullable().optional(),
+  confirmedAt: isoDateTime,
+  confirmedBy: uuid,
+  updatedAt: isoDateTime,
+  updatedBy: uuid,
+});
+export type Death = z.infer<typeof DeathSchema>;
+
+export const LegalCaseType = z.enum(["medico_legal", "custody"]);
+export const MedicoLegalKind = z.enum(["assault", "gunshot", "stab", "sexual_violence", "road_accident", "domestic_violence", "child_abuse", "burn", "poisoning", "other"]);
+export const InjuryRegion = z.enum(["head", "face", "neck", "chest", "abdomen", "back", "pelvis", "left_arm", "right_arm", "left_hand", "right_hand", "left_leg", "right_leg", "left_foot", "right_foot"]);
+export const InjuryKind = z.enum(["bruise", "abrasion", "cut", "stab_wound", "gunshot_entry", "gunshot_exit", "burn", "fracture", "bite", "swelling", "other"]);
+export const InjurySchema = z.object({
+  region: InjuryRegion,
+  kind: InjuryKind,
+  sizeCm: z.number().min(0).max(200).nullable().optional(),
+  note: z.string().max(200).nullable().optional(),
+});
+export type Injury = z.infer<typeof InjurySchema>;
+export const CustodyRestriction = z.enum(["guard_present", "no_visitors", "no_phone", "restrained"]);
+
+/**
+ * A medico-legal case (injuries for the authorities, restricted access) or a
+ * patient in custody (escort, restrictions). Last write wins.
+ */
+export const LegalCaseSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  type: LegalCaseType,
+  kind: MedicoLegalKind.nullable().optional(),
+  /** Only doctors, nurses and supervisors see the details. */
+  restricted: z.boolean().default(true),
+  circumstances: z.string().max(3000).nullable().optional(),
+  injuries: z.array(InjurySchema).max(60).default([]),
+  /** Days of total incapacity for work (ITT) given on the certificate. */
+  incapacityDays: z.number().int().min(0).max(365).nullable().optional(),
+  authority: z.string().max(200).nullable().optional(),
+  reference: z.string().max(100).nullable().optional(),
+  escortName: z.string().max(120).nullable().optional(),
+  escortBadge: z.string().max(60).nullable().optional(),
+  escortPhone: z.string().max(40).nullable().optional(),
+  restrictions: z.array(CustodyRestriction).max(4).default([]),
+  openedAt: isoDateTime,
+  openedBy: uuid,
+  closedAt: isoDateTime.nullable().optional(),
+  closedBy: uuid.nullable().optional(),
+  updatedAt: isoDateTime,
+  updatedBy: uuid,
+});
+export type LegalCase = z.infer<typeof LegalCaseSchema>;
+
+export const LegalEventKind = z.enum([
+  "family_notified",
+  "body_to_mortuary",
+  "authority_clearance",
+  "body_released",
+  "evidence_collected",
+  "evidence_handed",
+  "authority_notified",
+  "certificate_issued",
+  "restraint_check",
+  "escort_changed",
+]);
+export type LegalEventKind = z.infer<typeof LegalEventKind>;
+
+/**
+ * One step in a log that is never edited: the body's path (family told,
+ * mortuary, clearance, release), the evidence chain, authorities told,
+ * certificates issued, restraint checks. caseId is a Death or LegalCase id.
+ */
+export const LegalEventSchema = z.object({
+  id: uuid,
+  caseId: uuid,
+  patientId: uuid,
+  kind: LegalEventKind,
+  /** Evidence item, mortuary place, document. */
+  item: z.string().max(200).nullable().optional(),
+  sealNumber: z.string().max(60).nullable().optional(),
+  /** The person something went to (family member, officer, authority). */
+  personName: z.string().max(120).nullable().optional(),
+  personRole: z.string().max(80).nullable().optional(),
+  personId: z.string().max(60).nullable().optional(),
+  personPhone: z.string().max(40).nullable().optional(),
+  reference: z.string().max(100).nullable().optional(),
+  /** Restraint check: circulation and skin fine. */
+  ok: z.boolean().nullable().optional(),
+  note: z.string().max(500).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type LegalEvent = z.infer<typeof LegalEventSchema>;
+
 export const PushRequestSchema = z.object({
   patients: z.array(PatientSchema).max(PUSH_BATCH_LIMIT).default([]),
   visits: z.array(VisitSchema).max(PUSH_BATCH_LIMIT).default([]),
@@ -549,6 +662,9 @@ export const PushRequestSchema = z.object({
   labResults: z.array(LabResultSchema).max(PUSH_BATCH_LIMIT).default([]),
   admissions: z.array(AdmissionSchema).max(PUSH_BATCH_LIMIT).default([]),
   medAdmins: z.array(MedAdministrationSchema).max(PUSH_BATCH_LIMIT).default([]),
+  deaths: z.array(DeathSchema).max(PUSH_BATCH_LIMIT).default([]),
+  legalCases: z.array(LegalCaseSchema).max(PUSH_BATCH_LIMIT).default([]),
+  legalEvents: z.array(LegalEventSchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
 /** A push body before defaults are filled in: lists that are left out are empty. */
@@ -609,6 +725,9 @@ export interface PullResponse {
     labResults?: LabResult[];
     admissions?: Admission[];
     medAdmins?: MedAdministration[];
+    deaths?: Death[];
+    legalCases?: LegalCase[];
+    legalEvents?: LegalEvent[];
     equipment: Equipment[];
   };
 }

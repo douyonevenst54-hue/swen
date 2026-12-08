@@ -1,4 +1,5 @@
 import { SurveillanceBanner } from "./Surveillance";
+import { LegalAlertStrip } from "./Legal";
 import { LEVEL_RANK, latestByPatient, minutesOverdue, parseScannedCode, type MewsLevel } from "@swen/core";
 import { ScanSheet } from "../app/ScanSheet";
 import { useEffect, useMemo, useState } from "react";
@@ -83,13 +84,19 @@ export function Ward() {
         title={ward || t("patients.allWards")}
         sub={device?.facility.name}
         actions={
-          <a className="btn btn-quiet" href={`#/handover${ward ? `?ward=${encodeURIComponent(ward)}` : ""}`}>
-            {t("handover.title")}
-          </a>
+          <span className="row-tight">
+            <a className="btn btn-quiet" href="#/mortuary">
+              {t("mortuary.title")}
+            </a>
+            <a className="btn btn-quiet" href={`#/handover${ward ? `?ward=${encodeURIComponent(ward)}` : ""}`}>
+              {t("handover.title")}
+            </a>
+          </span>
         }
       />
       <main className="content">
         <SurveillanceBanner />
+        <LegalAlertStrip />
         <div className="toolbar">
           <div className="toolbar">
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("patients.searchPlaceholder")} aria-label={t("common.search")} />

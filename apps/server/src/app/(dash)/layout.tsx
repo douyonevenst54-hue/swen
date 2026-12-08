@@ -7,12 +7,14 @@ import { currentFacility } from "@/lib/facility";
 import { getI18n } from "@/lib/locale";
 import { db } from "@/lib/db";
 import { loadCases } from "@/lib/surveillance";
+import { legalOverview } from "@/lib/legal";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   await requireAdmin();
   const { t, locale } = await getI18n();
   const { facility, facilities } = await currentFacility();
   // Surveillance cases nobody has handled show on every page: this is how the director is alerted.
+  const legalAlerts = facility ? (await legalOverview(db(), facility.id)).alerts : 0;
   const waiting = facility ? (await loadCases(db(), facility.id, 60)).filter((c) => needsAction(c) && (c.level === "director" || c.level === "focal" || c.msppDue)) : [];
 
   return (
@@ -31,6 +33,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </Link>
           <Link href="/patients">{t("dash.patients")}</Link>
           <Link href="/beds">{t("dash.beds.title")}</Link>
+          <Link href="/legal">
+            {t("dash.legal.title")}
+            {legalAlerts > 0 && <span className="nav-badge">{legalAlerts}</span>}
+          </Link>
           <Link href="/lab">{t("dash.lab.title")}</Link>
           <Link href="/inventory">{t("dash.inventory")}</Link>
           <Link href="/billing">{t("dash.nav.billing")}</Link>
@@ -58,6 +64,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
         {waiting.length > 0 && (
           <Link href="/surveillance" className="surv-alert">
             {t("dash.surv.alert", { n: waiting.length })}
+          </Link>
+        )}
+        {legalAlerts > 0 && (
+          <Link href="/legal" className="surv-alert">
+            {t("dash.legal.alert", { n: legalAlerts })}
           </Link>
         )}
         {children}
