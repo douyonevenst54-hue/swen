@@ -8,6 +8,12 @@ import { pullChanges, pushChanges, withFacilityLock } from "../src/lib/sync";
 import type { Db } from "../src/lib/db";
 import { emptyPush, KEK, makeFacility, now, observation, patient, TEST_DB_URL, testDb } from "./helpers";
 
+if (!TEST_DB_URL) {
+  // CI must run these; locally, say clearly that they were skipped.
+  if (process.env.CI) throw new Error("TEST_DATABASE_URL is not set: the integration tests in sync.test.ts cannot be skipped in CI.");
+  console.warn("[sync.test.ts] TEST_DATABASE_URL is not set: skipping the database integration tests. See README.md.");
+}
+
 const suite = TEST_DB_URL ? describe : describe.skip;
 
 suite("device enrollment and unlock", () => {

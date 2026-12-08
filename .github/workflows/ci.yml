@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: swen
+          POSTGRES_PASSWORD: swen
+          POSTGRES_DB: swen_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U swen -d swen_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Throwaway values for the CI database and build only. Not real secrets.
+      DATABASE_URL: postgresql://swen:swen@localhost:5432/swen_test
+      DIRECT_DATABASE_URL: postgresql://swen:swen@localhost:5432/swen_test
+      TEST_DATABASE_URL: postgresql://swen:swen@localhost:5432/swen_test
+      ADMIN_PASSWORD: ci-only-admin-passphrase
+      SESSION_SECRET: ci-only-session-secret-not-used-in-production-000
+      KEY_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Match packageManager in package.json. npm 10 strips the libc fields
+      # from package-lock.json and does not read allowScripts.
+      - name: Install npm 11
+        run: npm install -g npm@11.21.1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Apply database migrations
+        run: npm run db:deploy --workspace @swen/server
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build

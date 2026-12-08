@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "npm run test --workspace @swen/core && npm run test --workspace @swen/server",
+    "test": "npm run test --workspace @swen/core && npm run test --workspace @swen/field && npm run test --workspace @swen/server",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspace @swen/field && npm run build --workspace @swen/server",
     "dev:server": "npm run dev --workspace @swen/server",
