@@ -71,3 +71,9 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **Verification.** core 115/115; server 27/27 against PostgreSQL (5 new billing tests); field 7/7, including the full UI flow against a running server: check-in charges the consultation, cashier adds and cancels a lab line, takes a MonCash payment, prints the receipt, closes the day; the server rows match.
 
 **Still open.** Insurance (coverage, split bills, claims) is phase 2 and waits on the pilot facility's insurers and claim forms. No QR on receipts yet (needs a QR library in the tablet app).
+
+## 2026-12-08 — Dashboard front desk (roadmap item 1)
+
+**What changed.** New **Liy atant jodi a** page: today's visits by status with triage colour, service, complaint, waiting time and "past target" flags, refreshed every 30 s. **Pasyan**: search across every registered patient (sound-alike names, phone, ID, patient number). Patient page: identity block, visits, bill with charges and payments, "Print health card". **Etikèt QR → Kat sante**: credit-card-size health cards (QR `SWEN:PT:<id>`, name, number, birth, facility) for one patient or everyone registered in the last 1/2/7/30 days. Wristbands are now printed only for patients on a ward.
+
+**Verification.** Typecheck; core and server tests; production build; pages checked in a browser against a local database with test data (queue, search "jean baptiste" → "Jan Batis Pyè", patient page with bill, cards).

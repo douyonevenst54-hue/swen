@@ -485,4 +485,16 @@ export const fr: Record<MessageKey, string> = {
   "dash.billing.counted": "Compté",
   "dash.billing.difference": "Écart",
   "dash.billing.period": "Période",
+  // Dashboard front desk
+  "dash.queue.arrived": "Arrivés aujourd'hui",
+  "dash.queue.waiting": "En attente",
+  "dash.queue.late": "Au-delà du délai",
+  "dash.queue.waited": "Attente",
+  "dash.outpatient": "Externe",
+  "dash.visits": "Visites",
+  "dash.status": "Statut",
+  "dash.printCard": "Imprimer la carte santé",
+  "dash.printCards": "Cartes santé",
+  "dash.cards.registeredSince": "Enregistrés depuis",
+  "dash.cards.days": "{n} jour(s)",
 };

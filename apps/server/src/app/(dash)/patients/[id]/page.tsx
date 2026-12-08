@@ -1,6 +1,6 @@
-import { ageInYears, DASHBOARD_ACTOR_ID, effectiveObservations, type MessageKey, type MewsLevel } from "@swen/core";
+import { ageInYears, DASHBOARD_ACTOR_ID, effectiveObservations, formatHtg, summarizeBill, voidedIds, type MessageKey, type MewsLevel, type PaymentMethod } from "@swen/core";
 import { notFound } from "next/navigation";
-import { MewsBadge, MewsTrend, Section } from "@/components/ui";
+import { MewsBadge, MewsTrend, Section, Stat } from "@/components/ui";
 import { db } from "@/lib/db";
 import { currentFacility } from "@/lib/facility";
 import { getI18n } from "@/lib/locale";
@@ -17,13 +17,28 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
 
   const patient = await db().patient.findFirst({ where: { id, facilityId: facility.id } });
   if (!patient) notFound();
-  const [observations, escalations, names, equipment, devices] = await Promise.all([
+  const [observations, escalations, names, equipment, devices, visits, charges, payments] = await Promise.all([
     db().observation.findMany({ where: { patientId: id }, orderBy: { recordedAt: "desc" }, take: 200 }),
     db().escalation.findMany({ where: { patientId: id }, orderBy: { at: "desc" } }),
     staffNames(db(), facility.id),
     db().equipment.findMany({ where: { facilityId: facility.id }, select: { id: true, code: true } }),
     db().device.findMany({ where: { facilityId: facility.id }, select: { id: true, name: true } }),
+    db().visit.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "desc" }, take: 100 }),
+    db().charge.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "asc" } }),
+    db().payment.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "asc" } }),
   ]);
+  const bill = summarizeBill(charges, payments.map((p) => ({ amount: p.amount, method: p.method as PaymentMethod })));
+  const cancelledLines = voidedIds(charges);
+  const identity: [MessageKey, string | null][] = [
+    ["patients.number", patient.number],
+    ["patients.otherNames", patient.otherNames],
+    ["patients.birth", patient.birthDate ?? (patient.birthYear ? `${patient.birthYear}${patient.birthDatePrecision === "estimated" ? " (~)" : ""}` : null)],
+    ["patients.phone", patient.phone],
+    ["patients.commune", [patient.commune, patient.address].filter(Boolean).join(" · ") || null],
+    ["patients.motherName", patient.motherName],
+    ["patients.nationalId", patient.nationalId],
+    ["patients.emergency", [patient.emergencyName, patient.emergencyRelation, patient.emergencyPhone].filter(Boolean).join(" · ") || null],
+  ];
   const eqCode = new Map(equipment.map((e) => [e.id, e.code]));
   const devName = new Map(devices.map((d) => [d.id, d.name]));
   const cfg = resolveMewsConfig(facility.mewsConfig);
@@ -42,7 +57,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
             {patient.givenName} {patient.familyName}
           </h1>
           <p className="muted">
-            {patient.ward}
+            {patient.ward || t("dash.outpatient")}
             {patient.bed ? ` · ${t("patients.bed")} ${patient.bed}` : ""}
             {patient.mrn ? ` · ${patient.mrn}` : ""}
             {age != null ? ` · ${t("patients.age", { n: age })}` : ""} · {t(`patients.sex.${patient.sex}` as MessageKey)}
@@ -50,7 +65,102 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
             {patient.dischargedAt ? ` · ${t("patients.discharged")} ${fmtDateTime(patient.dischargedAt)}` : ""}
           </p>
         </div>
+        <a className="btn btn-secondary" href={`/labels?type=cards&patient=${patient.id}`}>
+          {t("dash.printCard")}
+        </a>
       </div>
+
+      <Section title={t("patients.section.identity")}>
+        <dl className="facts">
+          {identity
+            .filter(([, v]) => v)
+            .map(([k, v]) => (
+              <div key={k}>
+                <dt>{t(k)}</dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+        </dl>
+      </Section>
+
+      <Section title={t("dash.visits")}>
+        {visits.length === 0 ? (
+          <p className="muted">{t("common.none")}</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("dash.when")}</th>
+                  <th>{t("visit.kind")}</th>
+                  <th>{t("visit.service")}</th>
+                  <th>{t("visit.complaint")}</th>
+                  <th>{t("triage.color")}</th>
+                  <th>{t("dash.status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visits.map((v) => (
+                  <tr key={v.id}>
+                    <td>{fmtDateTime(v.arrivedAt ?? v.scheduledFor ?? v.createdAt)}</td>
+                    <td>{t(`visit.kind.${v.kind}` as MessageKey)}</td>
+                    <td>{v.service}</td>
+                    <td>{v.chiefComplaint ?? "—"}</td>
+                    <td>{v.triageColor ? <span className={`tri tri-${v.triageColor}`}>{t(`triage.short.${v.triageColor}` as MessageKey)}</span> : "—"}</td>
+                    <td>{t(`visit.status.${v.status}` as MessageKey)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title={t("bill.title")}>
+        {charges.length === 0 && payments.length === 0 ? (
+          <p className="muted">{t("bill.empty")}</p>
+        ) : (
+          <>
+            <div className="stats">
+              <Stat label={t("bill.charged")} value={formatHtg(bill.charged)} />
+              <Stat label={t("bill.paid")} value={formatHtg(bill.paid)} />
+              {bill.waived !== 0 && <Stat label={t("bill.waived")} value={formatHtg(bill.waived)} />}
+              <Stat label={t("bill.balance")} value={formatHtg(bill.balance)} tone={bill.balance > 0 ? "medium" : "ok"} />
+            </div>
+            <div className="table-wrap">
+              <table>
+                <tbody>
+                  {charges
+                    .filter((c) => !c.voidsId)
+                    .map((c) => (
+                      <tr key={c.id} className={cancelledLines.has(c.id) ? "muted" : ""} style={cancelledLines.has(c.id) ? { textDecoration: "line-through" } : undefined}>
+                        <td>{fmtDateTime(c.createdAt)}</td>
+                        <td>
+                          {c.description}
+                          {c.quantity > 1 ? ` × ${c.quantity}` : ""}
+                        </td>
+                        <td className="muted small">{who(c.createdBy)}</td>
+                        <td className="num">{formatHtg(c.amount)}</td>
+                      </tr>
+                    ))}
+                  {payments.map((p) => (
+                    <tr key={p.id}>
+                      <td>{fmtDateTime(p.createdAt)}</td>
+                      <td>
+                        {t(`method.${p.method}` as MessageKey)}
+                        {p.reference ? ` · ${p.reference}` : ""} · {p.receiptNo}
+                        {p.reason ? <small className="muted"> — {p.reason}</small> : null}
+                      </td>
+                      <td className="muted small">{who(p.createdBy)}</td>
+                      <td className="num">−{formatHtg(p.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Section>
 
       <Section title={t("vitals.trend")}>
         <MewsTrend

@@ -483,6 +483,18 @@ export const en = {
   "dash.billing.counted": "Counted",
   "dash.billing.difference": "Difference",
   "dash.billing.period": "Period",
+  // Dashboard front desk
+  "dash.queue.arrived": "Arrived today",
+  "dash.queue.waiting": "Waiting",
+  "dash.queue.late": "Past target time",
+  "dash.queue.waited": "Waiting time",
+  "dash.outpatient": "Outpatient",
+  "dash.visits": "Visits",
+  "dash.status": "Status",
+  "dash.printCard": "Print health card",
+  "dash.printCards": "Health cards",
+  "dash.cards.registeredSince": "Registered in the last",
+  "dash.cards.days": "{n} day(s)",
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -176,3 +176,23 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); out
 .inline-form input { width: 7rem; text-align: right; }
 .btn-sm { padding: 4px 10px; font-size: 0.85rem; }
 .text-high { color: var(--high, #b3261e); font-weight: 700; }
+
+/* Front desk: triage colours, identity facts, health cards */
+.tri { display: inline-block; min-width: 4.5em; text-align: center; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 0.85rem; }
+.tri-none { background: var(--line, #ddd); color: #555; }
+.tri-red { background: #c62828; color: #fff; }
+.tri-orange { background: #d9580d; color: #fff; }
+.tri-yellow { background: #f2c418; color: #241c00; }
+.tri-green { background: #2e7d32; color: #fff; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 16px; margin: 0; }
+.facts dt { font-size: 0.75rem; color: var(--muted, #666); }
+.facts dd { margin: 0; }
+/* Health card: credit-card size (85.6 × 54 mm), QR left, name and number right */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, 85.6mm); gap: 6mm; }
+.health-card { width: 85.6mm; height: 54mm; box-sizing: border-box; display: grid; grid-template-columns: 30mm 1fr; gap: 3mm; align-items: center;
+  padding: 4mm; border: 1px dashed #999; border-radius: 3mm; background: #fff; color: #000; break-inside: avoid; }
+.health-card .label-qr svg { width: 30mm; height: 30mm; }
+.health-card .label-text { display: grid; gap: 1mm; }
+.health-card strong { font-size: 11pt; line-height: 1.15; }
+.health-card span { font-size: 8.5pt; }
+.health-card span:first-of-type { font-size: 11pt; font-weight: 700; font-family: ui-monospace, monospace; }
