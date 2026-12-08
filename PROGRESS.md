@@ -77,3 +77,15 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **What changed.** New **Liy atant jodi a** page: today's visits by status with triage colour, service, complaint, waiting time and "past target" flags, refreshed every 30 s. **Pasyan**: search across every registered patient (sound-alike names, phone, ID, patient number). Patient page: identity block, visits, bill with charges and payments, "Print health card". **Etikèt QR → Kat sante**: credit-card-size health cards (QR `SWEN:PT:<id>`, name, number, birth, facility) for one patient or everyone registered in the last 1/2/7/30 days. Wristbands are now printed only for patients on a ward.
 
 **Verification.** Typecheck; core and server tests; production build; pages checked in a browser against a local database with test data (queue, search "jean baptiste" → "Jan Batis Pyè", patient page with bill, cards).
+
+## 2026-12-08 — Doctor consultation (roadmap item 2)
+
+**What changed.** Doctors get a **Konsiltasyon** screen (from the queue's "Rele l antre" or the patient page): latest vitals and triage, history (pre-filled with the main complaint), examination, assessment, plan; diagnoses from a 100-code ICD-10 short list searchable in Kreyòl, French or English (or free text), each suspected/confirmed, main, long-term; allergies with severity; previous consultations. "Save and finish" closes the visit. The patient page shows a red allergy panel, the long-term problem list and past consultations to clinical roles only (not reception or cash desk). Allergy check by drug family (penicillins, cephalosporins, sulfonamides, NSAIDs, quinolones, macrolides, tetracyclines, opioids) is ready for prescriptions (item 3).
+
+**Safety.** Notes are encrypted on the tablet like patient names. Records are append-only (corrections and removals are new records; a second removal of the same diagnosis or allergy is refused, also across tablets). The server refuses consultation notes and diagnoses from anyone but doctors and supervisors (`not_allowed`). Diagnoses marked notifiable are flagged for surveillance (item 4).
+
+**To review (clinical lead):** the ICD-10 short list and its Kreyòl wording (`packages/core/src/icd10.ts`), and the drug families (`packages/core/src/clinical.ts`).
+
+**Verification.** core 121 (6 new), server 26 sync tests (2 new: role refusal, removal rules), field: clinical storage test (encryption at rest) and the full UI flow against a running server (doctor calls in, records history, exam, allergy Penisilin severe, diagnosis B54 Malarya, plan, finishes; server rows checked); two-tablet sync test.
+
+**Migration:** `20261208000000_consultation` (new tables only).

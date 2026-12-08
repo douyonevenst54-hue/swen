@@ -449,3 +449,15 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .method-picker .segmented { grid-template-columns: repeat(3, 1fr); }
 .method-picker .segmented button { font-size: 0.95rem; padding-left: 4px; padding-right: 4px; overflow-wrap: anywhere; }
 .link-button { background: none; border: 0; padding: 4px 0; color: var(--blue); font: inherit; font-size: 0.85rem; text-decoration: underline; cursor: pointer; min-height: 32px; }
+
+/* ---- Consultation --------------------------------------------------------- */
+.allergy-alert { border: 3px solid var(--red); background: #fff5f5; }
+.allergy-alert h2 { color: var(--red); }
+.dx-row { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.dx-row:last-of-type { border-bottom: 0; }
+.dx-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.dx-controls .segmented { grid-template-columns: repeat(2, minmax(100px, 1fr)); }
+.dx-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.consult-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.consult-list p { margin: 4px 0 0; }
+.dx-row > .link-button { justify-self: start; }

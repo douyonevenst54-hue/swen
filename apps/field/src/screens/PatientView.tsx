@@ -6,6 +6,9 @@ import { useApp, useSession } from "../app/store";
 import type { EscalationRow, ObservationRow } from "../lib/db";
 import type { VisitRow } from "../lib/db";
 import { billFor, canHandleMoney } from "../lib/billing";
+import { allergiesFor, CLINICAL_ROLES, diagnosesFor, DOCTOR_ROLES } from "../lib/clinical";
+import { AllergyPanel, PreviousConsultations } from "./Consult";
+import type { Allergy, Diagnosis } from "@swen/core";
 import { formatHtg } from "@swen/core";
 import { escalationsFor, getPatient, listEquipment, observationsFor, openVisitFor, scoreFor, setDischarged, type LocalPatient } from "../lib/repo";
 
@@ -20,6 +23,16 @@ export function PatientView({ id }: { id: string }) {
   const [equipment, setEquipment] = useState<Map<string, { code: string }>>(new Map());
   const [visit, setVisit] = useState<VisitRow | undefined>(undefined);
   const money = canHandleMoney(session.staff.role);
+  const clinical = CLINICAL_ROLES.has(session.staff.role);
+  const [allergies, setAllergies] = useState<Allergy[]>([]);
+  const [problems, setProblems] = useState<Diagnosis[]>([]);
+  useEffect(() => {
+    if (!clinical) return;
+    void Promise.all([allergiesFor(id), diagnosesFor(id)]).then(([a, d]) => {
+      setAllergies(a);
+      setProblems(d.problems);
+    });
+  }, [id, clinical, dataVersion]);
   const [balance, setBalance] = useState<number | null>(null);
   useEffect(() => {
     // Amounts are shown only to the cash desk; clinicians never see money.
@@ -71,6 +84,12 @@ export function PatientView({ id }: { id: string }) {
       />
       <main className="content">
         {patient.dischargedAt && <Banner tone="info">{t("patients.discharged")} · {fmtTime(patient.dischargedAt)}</Banner>}
+        {clinical && <AllergyPanel patientId={patient.id} allergies={allergies} onChange={changed} />}
+        {clinical && problems.length > 0 && (
+          <Banner tone="info">
+            {t("problems.title")}: {problems.map((d) => d.label).join(", ")}
+          </Banner>
+        )}
         {visit ? (
           <Banner
             tone="info"
@@ -78,6 +97,10 @@ export function PatientView({ id }: { id: string }) {
               visit.status === "waiting" ? (
                 <button className="btn btn-primary" onClick={() => go(`/visit/${visit.id}/triage`)}>
                   {t("queue.triage")}
+                </button>
+              ) : DOCTOR_ROLES.has(session.staff.role) && (visit.status === "triaged" || visit.status === "consulting") ? (
+                <button className="btn btn-primary" onClick={() => go(`/visit/${visit.id}/consult`)}>
+                  {t("consult.open")}
                 </button>
               ) : undefined
             }
@@ -144,6 +167,8 @@ export function PatientView({ id }: { id: string }) {
             <p className="prewrap">{patient.notes}</p>
           </section>
         )}
+
+        {clinical && <PreviousConsultations patientId={patient.id} fmtTime={fmtTime} />}
 
         <section className="panel">
           <h2>{t("vitals.history")}</h2>

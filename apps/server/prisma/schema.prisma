@@ -50,6 +50,9 @@ model Facility {
   charges         Charge[]
   payments        Payment[]
   closings        CashClosing[]
+  notes           ClinicalNote[]
+  diagnoses       Diagnosis[]
+  allergies       Allergy[]
 }
 
 model Device {
@@ -454,4 +457,82 @@ model CashClosing {
 
   @@index([facilityId, seq])
   @@index([facilityId, createdAt])
+}
+
+// ---- Consultation ---------------------------------------------------------------
+// Append-only: a correction or removal is a new row pointing at the old one.
+
+/// A clinician's note (consultation, progress, nursing).
+model ClinicalNote {
+  id           String   @id @db.Uuid
+  facilityId   String   @db.Uuid
+  patientId    String   @db.Uuid
+  visitId      String?  @db.Uuid
+  /// consultation | progress | nursing
+  kind         String
+  history      String?
+  exam         String?
+  assessment   String?
+  plan         String?
+  supersedesId String?  @db.Uuid
+  createdAt    DateTime
+  createdBy    String   @db.Uuid
+  deviceId     String?  @db.Uuid
+  receivedAt   DateTime @default(now())
+  seq          BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+}
+
+/// A diagnosis made in a visit (ICD-10 code or free text).
+model Diagnosis {
+  id           String   @id @db.Uuid
+  facilityId   String   @db.Uuid
+  patientId    String   @db.Uuid
+  visitId      String?  @db.Uuid
+  code         String?
+  label        String
+  primary      Boolean  @default(false)
+  /// suspected | confirmed
+  certainty    String
+  chronic      Boolean  @default(false)
+  removed      Boolean  @default(false)
+  supersedesId String?  @db.Uuid
+  createdAt    DateTime
+  createdBy    String   @db.Uuid
+  deviceId     String?  @db.Uuid
+  receivedAt   DateTime @default(now())
+  seq          BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+  @@index([facilityId, code, createdAt])
+}
+
+/// A known allergy of a patient.
+model Allergy {
+  id           String   @id @db.Uuid
+  facilityId   String   @db.Uuid
+  patientId    String   @db.Uuid
+  substance    String
+  reaction     String?
+  /// mild | moderate | severe
+  severity     String
+  removed      Boolean  @default(false)
+  supersedesId String?  @db.Uuid
+  createdAt    DateTime
+  createdBy    String   @db.Uuid
+  deviceId     String?  @db.Uuid
+  receivedAt   DateTime @default(now())
+  seq          BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
 }

@@ -18,6 +18,7 @@ import { ScanSheet } from "../app/ScanSheet";
 import { useApp, useSession } from "../app/store";
 import type { VisitRow } from "../lib/db";
 import { chargeCheckIn, consultationServices } from "../lib/billing";
+import { DOCTOR_ROLES } from "../lib/clinical";
 import type { ServicePrice } from "@swen/core";
 import { checkIn, getPatient, lastVisitByPatient, listPatients, openVisitFor, searchPatients, updateVisit, visitsOn, type LocalPatient } from "../lib/repo";
 
@@ -90,9 +91,12 @@ export function Queue({ checkInId }: { checkInId?: string | null }) {
     return { waiting: by("waiting"), triaged: by("triaged"), consulting: by("consulting"), done: visits.filter((v) => v.status === "done" || v.status === "left") };
   }, [visits]);
 
+  const isDoctor = DOCTOR_ROLES.has(session.staff.role);
   const move = async (v: VisitRow, status: VisitStatus) => {
     await updateVisit(session, v.id, { status });
     changed();
+    // A doctor who calls a patient in goes straight to the consultation.
+    if (status === "consulting" && isDoctor) go(`/visit/${v.id}/consult`);
   };
 
   const registerHref = `/register?name=${encodeURIComponent(query.trim())}${/^\d{4}$/.test(birthYear) ? `&year=${birthYear}` : ""}`;
@@ -193,9 +197,16 @@ export function Queue({ checkInId }: { checkInId?: string | null }) {
             </QueueGroup>
             <QueueGroup title={t("queue.consulting")} rows={groups.consulting} people={people}>
               {(v) => (
-                <button className="btn btn-primary small" onClick={() => void move(v, "done")}>
-                  {t("queue.finish")}
-                </button>
+                <>
+                  {isDoctor && (
+                    <button className="btn btn-primary small" onClick={() => go(`/visit/${v.id}/consult`)}>
+                      {t("consult.open")}
+                    </button>
+                  )}
+                  <button className={`btn ${isDoctor ? "btn-quiet" : "btn-primary"} small`} onClick={() => void move(v, "done")}>
+                    {t("queue.finish")}
+                  </button>
+                </>
               )}
             </QueueGroup>
             {groups.done.length > 0 && (

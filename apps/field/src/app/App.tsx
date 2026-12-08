@@ -11,6 +11,7 @@ import { CashClose } from "../screens/CashClose";
 import { Cashier } from "../screens/Cashier";
 import { Receipt } from "../screens/Receipt";
 import { Triage } from "../screens/Triage";
+import { Consult } from "../screens/Consult";
 import { RecordVitals } from "../screens/RecordVitals";
 import { Settings } from "../screens/Settings";
 import { Unlock } from "../screens/Unlock";
@@ -42,6 +43,7 @@ function Unlocked({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: (
   if (a === "patient" && b && c === "bill") return <Bill patientId={b} />;
   if (a === "queue") return <Queue key={query.get("checkin") ?? ""} checkInId={query.get("checkin")} />;
   if (a === "visit" && b && c === "triage") return <Triage visitId={b} />;
+  if (a === "visit" && b && c === "consult") return <Consult key={b} visitId={b} />;
   if (a === "patient" && b === "new") return <PatientForm />;
   if (a === "patient" && b && c === "edit") return <PatientForm id={b} />;
   if (a === "patient" && b && c === "vitals")

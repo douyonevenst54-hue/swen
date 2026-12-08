@@ -137,7 +137,9 @@ suite("field app UI flow (Kreyòl)", () => {
     typeInto(within(checkin).getByLabelText(/Poukisa li vini/), "Lafyèv 3 jou");
     fireEvent.click(within(checkin).getByRole("button", { name: "Mete l nan liy lan" }));
     await screen.findByRole("heading", { name: /Ap tann triyaj/ });
-    const waitingRow = (await screen.findByText("Jan Batis Pyè")).closest("li")!;
+    const rowOf = () => document.querySelector(`.queue-row a[href="#/patient/${deskPatientId}"]`)?.closest("li") as HTMLElement;
+    await waitFor(() => expect(rowOf()).toBeTruthy());
+    const waitingRow = rowOf();
     expect(within(waitingRow).getByText(/Lafyèv 3 jou/)).toBeTruthy();
 
     // ---- Triage: orange, then normal vitals, back to the queue --------------------------------
@@ -154,14 +156,10 @@ suite("field app UI flow (Kreyòl)", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Reveye/ }));
     fireEvent.click(screen.getByRole("button", { name: "Anrejistre siy vital yo" }));
     await screen.findByRole("heading", { name: /Ap tann doktè/ }, { timeout: 5000 });
-    const triagedRow = screen.getByText("Jan Batis Pyè").closest("li")!;
+    const triagedRow = rowOf();
     expect(within(triagedRow).getByText("Oranj")).toBeTruthy();
 
-    // ---- Doctor calls in, then done -------------------------------------------------------
-    fireEvent.click(within(triagedRow).getByRole("button", { name: "Rele l antre" }));
-    const consultRow = (await screen.findByRole("heading", { name: /Avèk doktè a/ })).parentElement!;
-    fireEvent.click(within(consultRow).getByRole("button", { name: "Fini" }));
-    await screen.findByRole("button", { name: /Fini jodi a/ });
+    // The patient now waits for the doctor (see the doctor's part below).
 
     // ---- The French spelling finds the same person ------------------------------------------
     typeInto(screen.getByLabelText("Chèche"), "Jean Baptiste Pierre");
@@ -195,6 +193,43 @@ suite("field app UI flow (Kreyòl)", () => {
     await waitFor(() => expect(document.querySelector(".topbar-title p")?.textContent).toMatch(/^[A-Z0-9]+-\d{6}/), { timeout: 5000 });
     // A nurse sees no money: no bill button on the patient page.
     expect(screen.queryByRole("link", { name: /Bòdwo/ })).toBeNull();
+
+    // ---- Doctor: calls the patient in, records an allergy and a diagnosis, finishes ------------
+    act(() => {
+      window.location.hash = "#/ward";
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Fèmen" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Doktè Demo/ }, { timeout: 10_000 }));
+    for (const d of "222222") fireEvent.click(screen.getByRole("button", { name: d }));
+    fireEvent.click(screen.getByRole("button", { name: "Louvri" }));
+    await screen.findByRole("heading", { name: /Ap tann doktè/ }, { timeout: 10_000 });
+    const doctorRow = document.querySelector(`.queue-row a[href="#/patient/${deskPatientId}"]`)!.closest("li")!;
+    fireEvent.click(within(doctorRow as HTMLElement).getByRole("button", { name: "Rele l antre" }));
+    await waitFor(() => expect(document.querySelector("h1")?.textContent).toMatch(/^Konsiltasyon: Jan Batis Pyè/), { timeout: 5000 });
+    // The main complaint from the front desk starts the history.
+    await waitFor(() => expect((screen.getByLabelText(/Istwa maladi a/) as HTMLTextAreaElement).value).toBe("Lafyèv 3 jou"));
+    typeInto(screen.getByLabelText(/Egzamen fizik/), "T 39, pa gen rèd nan kou");
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Ajoute yon alèji" }));
+    typeInto(screen.getByLabelText(/Sa ki ba l alèji/), "Penisilin");
+    fireEvent.click(screen.getByRole("radio", { name: "Grav" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ajoute yon alèji" }));
+    await screen.findByText(/ALÈJI: Penisilin/);
+
+    typeInto(screen.getByLabelText(/Chèche yon dyagnostik/), "malarya");
+    fireEvent.click(await screen.findByRole("button", { name: /^Malarya B54/ }));
+    expect(screen.getAllByText("Maladi pou deklare").length).toBeGreaterThan(0);
+    typeInto(screen.getByLabelText(/Plan \(tretman/), "TDR malarya, Parasetamòl");
+    fireEvent.click(screen.getByRole("button", { name: "Anrejistre epi fini vizit la" }));
+    await screen.findByRole("button", { name: /Fini jodi a/ }, { timeout: 5000 });
+
+    // The patient page shows the allergy and the consultation.
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    await screen.findByText(/ALÈJI: Penisilin/, {}, { timeout: 5000 });
+    await screen.findByText("TDR malarya, Parasetamòl");
+    expect(screen.getAllByText(/B54 · Malarya/).length).toBeGreaterThan(0);
 
     // ---- Cash desk: the consultation was billed at check-in ---------------------------------
     act(() => {
