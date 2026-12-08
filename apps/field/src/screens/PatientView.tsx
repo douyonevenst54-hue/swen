@@ -10,6 +10,7 @@ import { allergiesFor, CLINICAL_ROLES, diagnosesFor, DOCTOR_ROLES } from "../lib
 import { AllergyPanel, PreviousConsultations } from "./Consult";
 import { PatientMedicines } from "./PatientMedicines";
 import { PatientCases } from "./Surveillance";
+import { PatientLab } from "./Lab";
 import type { Allergy, Diagnosis } from "@swen/core";
 import { formatHtg } from "@swen/core";
 import { escalationsFor, getPatient, listEquipment, observationsFor, openVisitFor, scoreFor, setDischarged, type LocalPatient } from "../lib/repo";
@@ -170,6 +171,7 @@ export function PatientView({ id }: { id: string }) {
           </section>
         )}
 
+        <PatientLab patientId={patient.id} />
         {clinical && <PatientCases patientId={patient.id} />}
         {clinical && <PatientMedicines patientId={patient.id} />}
         {clinical && <PreviousConsultations patientId={patient.id} fmtTime={fmtTime} />}

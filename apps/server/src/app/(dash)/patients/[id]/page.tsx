@@ -1,4 +1,4 @@
-import { ageInYears, DASHBOARD_ACTOR_ID, dispensedByPrescription, prescriptionState, effectiveObservations, formatHtg, summarizeBill, voidedIds, type MessageKey, type MewsLevel, type PaymentMethod } from "@swen/core";
+import { ageInYears, DASHBOARD_ACTOR_ID, dispensedByPrescription, isCritical, labTest, latestResults, prescriptionState, effectiveObservations, formatHtg, summarizeBill, voidedIds, type MessageKey, type MewsLevel, type PaymentMethod } from "@swen/core";
 import { notFound } from "next/navigation";
 import { MewsBadge, MewsTrend, Section, Stat } from "@/components/ui";
 import { db } from "@/lib/db";
@@ -11,13 +11,13 @@ const fmt = (v: number | null, digits = 0) => (v == null ? "—" : v.toFixed(dig
 
 export default async function PatientPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { t, fmtDateTime } = await getI18n();
+  const { t, fmtDateTime, locale } = await getI18n();
   const { facility } = await currentFacility();
   if (!facility || !/^[0-9a-f-]{36}$/i.test(id)) notFound();
 
   const patient = await db().patient.findFirst({ where: { id, facilityId: facility.id } });
   if (!patient) notFound();
-  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements] = await Promise.all([
+  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements, labOrders, labResults] = await Promise.all([
     db().observation.findMany({ where: { patientId: id }, orderBy: { recordedAt: "desc" }, take: 200 }),
     db().escalation.findMany({ where: { patientId: id }, orderBy: { at: "desc" } }),
     staffNames(db(), facility.id),
@@ -28,7 +28,15 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
     db().payment.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "asc" } }),
     db().prescription.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "desc" }, take: 100 }),
     db().stockMovement.findMany({ where: { patientId: id, facilityId: facility.id, prescriptionId: { not: null } }, select: { type: true, quantity: true, prescriptionId: true } }),
+    db().labOrder.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "desc" }, take: 100 }),
+    db().labResult.findMany({ where: { patientId: id, facilityId: facility.id } }),
   ]);
+  const labLatest = latestResults(labResults.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })));
+  const labShow = (code: string, value: string, unit: string | null) => {
+    const test = labTest(code);
+    const c = test?.kind === "choice" ? test.choices.find((x) => x.value === value) : null;
+    return c ? c[locale === "en" ? "en" : locale === "fr" ? "fr" : "ht"] : [value, unit].filter(Boolean).join(" ");
+  };
   const given = dispensedByPrescription(rxMovements);
   const bill = summarizeBill(charges, payments.map((p) => ({ amount: p.amount, method: p.method as PaymentMethod })));
   const cancelledLines = voidedIds(charges);
@@ -113,6 +121,44 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
                     <td>{t(`visit.status.${v.status}` as MessageKey)}</td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title={t("lab.title")}>
+        {labOrders.length === 0 ? (
+          <p className="muted">{t("common.none")}</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("dash.when")}</th>
+                  <th>{t("dash.lab.test")}</th>
+                  <th>{t("dash.lab.result")}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {labOrders.map((o) => {
+                  const r = labLatest.get(o.id);
+                  return (
+                    <tr key={o.id} className={r && isCritical(r.flag as never) ? "row-alert" : undefined}>
+                      <td>{fmtDateTime(o.createdAt)}</td>
+                      <td>
+                        {o.label}
+                        {o.urgent && <small className="danger"> · {t("lab.urgent")}</small>}
+                      </td>
+                      <td>
+                        {r ? <strong>{labShow(o.testCode, r.value, r.unit)}</strong> : t(o.cancelledAt ? "lab.state.cancelled" : o.collectedAt ? "lab.state.collected" : "lab.state.ordered")}
+                        {r?.note && <small className="muted"> · {r.note}</small>}
+                      </td>
+                      <td>{r?.flag && r.flag !== "normal" ? t(`lab.flag.${r.flag}` as MessageKey) : ""}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

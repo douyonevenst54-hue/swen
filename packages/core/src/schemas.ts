@@ -16,10 +16,11 @@ const isoDateTime = z.string().datetime({ offset: true });
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const optNum = z.number().finite().nullable().optional();
 
-export const Role = z.enum(["nurse", "doctor", "pharmacy", "supervisor", "reception", "cashier", "focal"]);
+export const Role = z.enum(["nurse", "doctor", "pharmacy", "supervisor", "reception", "cashier", "focal", "lab"]);
 export type Role = z.infer<typeof Role>;
 
 export const Sex = z.enum(["F", "M", "U"]);
+export type Sex = z.infer<typeof Sex>;
 
 const optText = (max: number) => z.string().max(max).nullable().optional();
 
@@ -248,7 +249,7 @@ export const ServicePriceSchema = z.object({
 });
 export type ServicePrice = z.infer<typeof ServicePriceSchema>;
 
-export const ChargeSource = z.enum(["checkin", "pharmacy", "manual"]);
+export const ChargeSource = z.enum(["checkin", "pharmacy", "manual", "lab"]);
 
 /**
  * One line on a patient's bill. Append-only: a line is cancelled by a new line
@@ -430,6 +431,48 @@ export const SurveillanceEventSchema = z.object({
 });
 export type SurveillanceEvent = z.infer<typeof SurveillanceEventSchema>;
 
+export const LabFlagSchema = z.enum(["normal", "low", "high", "critical_low", "critical_high", "abnormal"]);
+
+/**
+ * A lab test ordered for a patient (last write wins: sample collected, cancelled).
+ * testCode is a catalog code (see lab.ts) or a price-list code for other tests.
+ */
+export const LabOrderSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  testCode: z.string().min(1).max(30),
+  label: z.string().min(1).max(160),
+  urgent: z.boolean().default(false),
+  note: z.string().max(300).nullable().optional(),
+  /** The bill line made when ordering, if the test has a price. */
+  chargeId: uuid.nullable().optional(),
+  collectedAt: isoDateTime.nullable().optional(),
+  collectedBy: uuid.nullable().optional(),
+  cancelledAt: isoDateTime.nullable().optional(),
+  cancelReason: z.string().max(300).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+  updatedAt: isoDateTime,
+  updatedBy: uuid,
+});
+export type LabOrder = z.infer<typeof LabOrderSchema>;
+
+/** A result (append-only); a correction is a new result with supersedesId. */
+export const LabResultSchema = z.object({
+  id: uuid,
+  orderId: uuid,
+  patientId: uuid,
+  value: z.string().min(1).max(1000),
+  unit: z.string().max(20).nullable().optional(),
+  flag: LabFlagSchema.nullable().optional(),
+  note: z.string().max(300).nullable().optional(),
+  supersedesId: uuid.nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type LabResult = z.infer<typeof LabResultSchema>;
+
 export const PushRequestSchema = z.object({
   patients: z.array(PatientSchema).max(PUSH_BATCH_LIMIT).default([]),
   visits: z.array(VisitSchema).max(PUSH_BATCH_LIMIT).default([]),
@@ -445,6 +488,8 @@ export const PushRequestSchema = z.object({
   allergies: z.array(AllergySchema).max(PUSH_BATCH_LIMIT).default([]),
   prescriptions: z.array(PrescriptionSchema).max(PUSH_BATCH_LIMIT).default([]),
   surveillance: z.array(SurveillanceEventSchema).max(PUSH_BATCH_LIMIT).default([]),
+  labOrders: z.array(LabOrderSchema).max(PUSH_BATCH_LIMIT).default([]),
+  labResults: z.array(LabResultSchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
 /** A push body before defaults are filled in: lists that are left out are empty. */
@@ -501,6 +546,8 @@ export interface PullResponse {
     allergies?: Allergy[];
     prescriptions?: Prescription[];
     surveillance?: SurveillanceEvent[];
+    labOrders?: LabOrder[];
+    labResults?: LabResult[];
     equipment: Equipment[];
   };
 }

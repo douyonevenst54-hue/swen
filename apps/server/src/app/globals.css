@@ -204,3 +204,5 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); out
 .alert-list { margin: 0; padding-left: 1.2rem; color: #b42318; font-weight: 600; }
 td .inline-form { margin: 2px 0; }
 td .inline-form input { width: 12rem; text-align: left; }
+.danger { color: #b42318; font-weight: 600; }
+.warn { color: #a15c00; font-weight: 600; }

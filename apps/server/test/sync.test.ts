@@ -618,3 +618,50 @@ suite("surveillance", () => {
     expect(pulled.changes.surveillance?.map((e) => e.kind).sort()).toEqual(["declared", "mspp_notified", "opened", "opened"]);
   });
 });
+
+suite("lab", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+  const t = (ms = 0) => new Date(Date.now() + ms).toISOString();
+
+  it("takes orders from doctors and nurses, results from the lab, and works out the flag itself", async () => {
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const lab = await db.staff.create({ data: { facilityId: facility.id, name: "Lab", role: "lab", pinHash: "x" } });
+    const cashier = await db.staff.create({ data: { facilityId: facility.id, name: "Kès", role: "cashier", pinHash: "x" } });
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "", sex: "F" });
+    const order = { id: randomUUID(), patientId: p.id, testCode: "lab-hb", label: "Emoglobin", urgent: true, createdAt: t(), createdBy: doctor.id, updatedAt: t(), updatedBy: doctor.id };
+    const byLab = { ...order, id: randomUUID(), createdBy: lab.id, updatedBy: lab.id };
+    // The tablet says "normal"; 6.1 g/dL is critically low.
+    const result = { id: randomUUID(), orderId: order.id, patientId: p.id, value: "6,1", flag: "normal" as const, createdAt: t(), createdBy: lab.id };
+    const byCashier = { ...result, id: randomUUID(), createdBy: cashier.id };
+    const orphan = { ...result, id: randomUUID(), orderId: randomUUID() };
+    const res = await pushChanges(db, ctx, { patients: [p], labOrders: [order, byLab], labResults: [result, byCashier, orphan] });
+    expect(new Map(res.rejected.map((r) => [r.id, r.reason]))).toEqual(
+      new Map([
+        [byLab.id, "not_allowed"],
+        [byCashier.id, "not_allowed"],
+        [orphan.id, "unknown_observation"],
+      ]),
+    );
+    expect(await db.labResult.findUniqueOrThrow({ where: { id: result.id } })).toMatchObject({ flag: "critical_low", unit: "g/dL" });
+    expect((await db.labOrder.findUniqueOrThrow({ where: { id: order.id } })).testCode).toBe("LAB-HB");
+
+    // The lab marks the sample taken (a later edit wins); a correction replaces the result once.
+    await pushChanges(db, ctx, { labOrders: [{ ...order, collectedAt: t(1000), collectedBy: lab.id, updatedAt: t(1000), updatedBy: lab.id }] });
+    expect((await db.labOrder.findUniqueOrThrow({ where: { id: order.id } })).collectedBy).toBe(lab.id);
+    const fix = { ...result, id: randomUUID(), value: "11.1", supersedesId: result.id };
+    const fixAgain = { ...fix, id: randomUUID(), value: "11.2" };
+    const res2 = await pushChanges(db, ctx, { labResults: [fix] });
+    expect(res2.rejected).toEqual([]);
+    expect((await pushChanges(db, ctx, { labResults: [fixAgain] })).rejected[0]?.reason).toBe("invalid");
+    expect((await db.labResult.findUniqueOrThrow({ where: { id: fix.id } })).flag).toBe("low");
+
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.labOrders?.[0]).toMatchObject({ id: order.id, urgent: true });
+    expect(pulled.changes.labResults?.map((r) => r.flag).sort()).toEqual(["critical_low", "low"]);
+  });
+});

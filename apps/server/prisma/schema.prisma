@@ -22,6 +22,7 @@ enum Role {
   reception
   cashier
   focal
+  lab
 }
 
 model Facility {
@@ -56,6 +57,8 @@ model Facility {
   allergies       Allergy[]
   prescriptions   Prescription[]
   surveillance    SurveillanceEvent[]
+  labOrders       LabOrder[]
+  labResults      LabResult[]
 }
 
 model Device {
@@ -597,5 +600,58 @@ model SurveillanceEvent {
 
   @@index([facilityId, seq])
   @@index([facilityId, caseId])
+  @@index([patientId])
+}
+
+/// A lab test ordered for a patient (last write wins). See packages/core/src/lab.ts.
+model LabOrder {
+  id           String    @id @db.Uuid
+  facilityId   String    @db.Uuid
+  patientId    String    @db.Uuid
+  visitId      String?   @db.Uuid
+  testCode     String
+  label        String
+  urgent       Boolean   @default(false)
+  note         String?
+  chargeId     String?   @db.Uuid
+  collectedAt  DateTime?
+  collectedBy  String?   @db.Uuid
+  cancelledAt  DateTime?
+  cancelReason String?
+  createdAt    DateTime
+  createdBy    String    @db.Uuid
+  updatedAt    DateTime
+  updatedBy    String    @db.Uuid
+  deviceId     String?   @db.Uuid
+  receivedAt   DateTime  @default(now())
+  seq          BigInt    @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+}
+
+/// A lab result (append-only; corrections point at the result they replace).
+model LabResult {
+  id           String   @id @db.Uuid
+  facilityId   String   @db.Uuid
+  orderId      String   @db.Uuid
+  patientId    String   @db.Uuid
+  value        String
+  unit         String?
+  flag         String?
+  note         String?
+  supersedesId String?  @db.Uuid
+  createdAt    DateTime
+  createdBy    String   @db.Uuid
+  deviceId     String?  @db.Uuid
+  receivedAt   DateTime @default(now())
+  seq          BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([orderId])
   @@index([patientId])
 }
