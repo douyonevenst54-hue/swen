@@ -1,15 +1,19 @@
-import { LOCALES, LOCALE_NAMES } from "@swen/core";
+import { LOCALES, LOCALE_NAMES, needsAction } from "@swen/core";
 import Link from "next/link";
 import { logout, setFacility, setLanguage } from "@/app/actions";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { requireAdmin } from "@/lib/admin";
 import { currentFacility } from "@/lib/facility";
 import { getI18n } from "@/lib/locale";
+import { db } from "@/lib/db";
+import { loadCases } from "@/lib/surveillance";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   await requireAdmin();
   const { t, locale } = await getI18n();
   const { facility, facilities } = await currentFacility();
+  // Surveillance cases nobody has handled show on every page: this is how the director is alerted.
+  const waiting = facility ? (await loadCases(db(), facility.id, 60)).filter((c) => needsAction(c) && (c.level === "director" || c.level === "focal" || c.msppDue)) : [];
 
   return (
     <div className="shell">
@@ -21,6 +25,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
         <nav>
           <Link href="/">{t("dash.overview")}</Link>
           <Link href="/queue">{t("queue.title")}</Link>
+          <Link href="/surveillance">
+            {t("nav.surveillance")}
+            {waiting.length > 0 && <span className="nav-badge">{waiting.length}</span>}
+          </Link>
           <Link href="/patients">{t("dash.patients")}</Link>
           <Link href="/inventory">{t("dash.inventory")}</Link>
           <Link href="/billing">{t("dash.nav.billing")}</Link>
@@ -44,7 +52,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </form>
         </div>
       </aside>
-      <main className="main">{children}</main>
+      <main className="main">
+        {waiting.length > 0 && (
+          <Link href="/surveillance" className="surv-alert">
+            {t("dash.surv.alert", { n: waiting.length })}
+          </Link>
+        )}
+        {children}
+      </main>
     </div>
   );
 }

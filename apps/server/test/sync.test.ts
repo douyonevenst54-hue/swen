@@ -574,3 +574,47 @@ suite("prescriptions", () => {
     expect(pulled.changes.movements.find((m) => m.id === give.id)?.prescriptionId).toBe(rx.id);
   });
 });
+
+suite("surveillance", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+  const t = () => new Date().toISOString();
+
+  it("opens cases from clinicians, keeps steps on their own case, and lets only doctors or the focal point report and close", async () => {
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const cashier = await db.staff.create({ data: { facilityId: facility.id, name: "Kès", role: "cashier", pinHash: "x" } });
+    const focal = await db.staff.create({ data: { facilityId: facility.id, name: "Fokal", role: "focal", pinHash: "x" } });
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    const other = patient(nurse.id, { ward: "" });
+    const caseId = randomUUID();
+    const opened = { id: randomUUID(), caseId, patientId: p.id, kind: "opened" as const, trigger: "a00.9", label: "Kolera", createdAt: t(), createdBy: doctor.id };
+    // Steps can arrive in the same batch before their "opened".
+    const declared = { id: randomUUID(), caseId, patientId: p.id, kind: "declared" as const, createdAt: t(), createdBy: doctor.id };
+    const byCashier = { ...opened, id: randomUUID(), caseId: randomUUID(), createdBy: cashier.id };
+    const reopen = { ...opened, id: randomUUID() };
+    const wrongPatient = { ...declared, id: randomUUID(), patientId: other.id };
+    const orphan = { ...declared, id: randomUUID(), caseId: randomUUID() };
+    const nurseReports = { ...declared, id: randomUUID(), kind: "mspp_notified" as const, createdBy: nurse.id };
+    const focalReports = { ...declared, id: randomUUID(), kind: "mspp_notified" as const, createdBy: focal.id, note: "Rele DSO" };
+    const res = await pushChanges(db, ctx, { patients: [p, other], surveillance: [declared, opened, byCashier, reopen, wrongPatient, orphan, nurseReports, focalReports] });
+    expect(new Map(res.rejected.map((r) => [r.id, [r.reason, r.retryable]]))).toEqual(
+      new Map([
+        [byCashier.id, ["not_allowed", false]],
+        [reopen.id, ["invalid", false]],
+        [wrongPatient.id, ["invalid", false]],
+        [orphan.id, ["unknown_observation", true]],
+        [nurseReports.id, ["not_allowed", false]],
+      ]),
+    );
+    expect((await db.surveillanceEvent.findUniqueOrThrow({ where: { id: opened.id } })).trigger).toBe("A00.9");
+    const sign = { ...opened, id: randomUUID(), caseId: randomUUID(), trigger: "syn:fever_rash" };
+    await pushChanges(db, ctx, { surveillance: [sign] });
+    expect((await db.surveillanceEvent.findUniqueOrThrow({ where: { id: sign.id } })).trigger).toBe("syn:fever_rash");
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.surveillance?.map((e) => e.kind).sort()).toEqual(["declared", "mspp_notified", "opened", "opened"]);
+  });
+});

@@ -144,5 +144,5 @@ export async function allergiesFor(patientId: string, db: SwenDb = localDb()): P
 }
 
 /** Roles that see and write clinical content. Reception and the cash desk do not. */
-export const CLINICAL_ROLES = new Set(["doctor", "nurse", "supervisor", "pharmacy"]);
+export const CLINICAL_ROLES = new Set(["doctor", "nurse", "supervisor", "pharmacy", "focal"]);
 export const DOCTOR_ROLES = new Set(["doctor", "supervisor"]);

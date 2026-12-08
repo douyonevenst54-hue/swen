@@ -21,6 +21,7 @@ enum Role {
   supervisor
   reception
   cashier
+  focal
 }
 
 model Facility {
@@ -54,6 +55,7 @@ model Facility {
   diagnoses       Diagnosis[]
   allergies       Allergy[]
   prescriptions   Prescription[]
+  surveillance    SurveillanceEvent[]
 }
 
 model Device {
@@ -569,5 +571,31 @@ model Prescription {
   facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 
   @@index([facilityId, seq])
+  @@index([patientId])
+}
+
+/// One step of a surveillance case (append-only). See packages/core/src/surveillance.ts.
+model SurveillanceEvent {
+  id          String    @id @db.Uuid
+  facilityId  String    @db.Uuid
+  caseId      String    @db.Uuid
+  patientId   String    @db.Uuid
+  visitId     String?   @db.Uuid
+  kind        String
+  trigger     String?
+  label       String?
+  diagnosisId String?   @db.Uuid
+  outcome     String?
+  note        String?
+  createdAt   DateTime
+  createdBy   String    @db.Uuid
+  deviceId    String?   @db.Uuid
+  receivedAt  DateTime  @default(now())
+  seq         BigInt    @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([facilityId, caseId])
   @@index([patientId])
 }

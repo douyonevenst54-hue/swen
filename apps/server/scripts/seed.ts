@@ -22,6 +22,7 @@ const STAFF = [
   { name: "Famasi Demo", role: "pharmacy" as const, pin: "333333" },
   { name: "Resepsyon Demo", role: "reception" as const, pin: "444444" },
   { name: "Kesye Demo", role: "cashier" as const, pin: "555555" },
+  { name: "Pwen Fokal Demo", role: "focal" as const, pin: "666666" },
 ];
 
 // Code, Kreyòl, French, unit, category, minimum
