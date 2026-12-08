@@ -534,3 +534,43 @@ suite("consultation", () => {
     expect((await pushChanges(db, ctx, { diagnoses: [twice] })).rejected[0]?.reason).toBe("invalid");
   });
 });
+
+suite("prescriptions", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+  const t = () => new Date().toISOString();
+
+  it("accepts prescriptions only from doctors, links dispenses to them, and lets the latest edit win", async () => {
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    const item = await db.item.create({ data: { id: randomUUID(), facilityId: facility.id, code: "PARA", nameHt: "Parasetamòl", nameFr: "Paracétamol", unit: "konprime", updatedAt: new Date() } });
+    const rx = {
+      id: randomUUID(), patientId: p.id, itemId: item.id, drug: "Parasetamòl 500 mg", dose: "1", route: "po" as const, frequency: "tid" as const,
+      durationDays: 5, quantity: 15, createdAt: t(), createdBy: doctor.id, updatedAt: t(), updatedBy: doctor.id,
+    };
+    const byNurse = { ...rx, id: randomUUID(), createdBy: nurse.id, updatedBy: nurse.id };
+    const give = { id: randomUUID(), itemId: item.id, type: "dispense" as const, quantity: 15, patientId: p.id, prescriptionId: rx.id, at: t(), by: nurse.id };
+    const wrongPatient = { ...give, id: randomUUID(), patientId: randomUUID() };
+    const res = await pushChanges(db, ctx, { patients: [p], prescriptions: [rx, byNurse], movements: [give, wrongPatient] });
+    expect(res.rejected.map((r) => [r.id, r.reason])).toEqual([[byNurse.id, "not_allowed"]]);
+    expect((await db.stockMovement.findUniqueOrThrow({ where: { id: give.id } })).prescriptionId).toBe(rx.id);
+    expect((await db.stockMovement.findUniqueOrThrow({ where: { id: wrongPatient.id } })).prescriptionId).toBeNull();
+
+    // The doctor cancels later; an older copy from another tablet does not undo it.
+    const later = new Date(Date.now() + 2000).toISOString();
+    await pushChanges(db, ctx, { prescriptions: [{ ...rx, cancelledAt: later, cancelReason: "Pa bezwen", updatedAt: later }] });
+    await pushChanges(db, ctx, { prescriptions: [rx] });
+    expect((await db.prescription.findUniqueOrThrow({ where: { id: rx.id } })).cancelReason).toBe("Pa bezwen");
+    // A nurse cannot cancel it either.
+    const res2 = await pushChanges(db, ctx, { prescriptions: [{ ...rx, cancelledAt: null, updatedAt: new Date(Date.now() + 5000).toISOString(), updatedBy: nurse.id }] });
+    expect(res2.rejected[0]?.reason).toBe("not_allowed");
+
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.prescriptions?.[0]).toMatchObject({ id: rx.id, quantity: 15, frequency: "tid" });
+    expect(pulled.changes.movements.find((m) => m.id === give.id)?.prescriptionId).toBe(rx.id);
+  });
+});

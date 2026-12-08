@@ -461,3 +461,14 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .consult-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .consult-list p { margin: 4px 0 0; }
 .dx-row > .link-button { justify-self: start; }
+
+/* Prescriptions and pharmacy */
+.rx-line { border: 1px solid var(--line, #d6dde4); border-radius: 12px; padding: 12px; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.give-row { display: grid; grid-template-columns: 6rem 1fr; gap: 8px; align-items: center; }
+.stack-tight { display: flex; flex-direction: column; gap: 4px; }
+.stack-tight.end { align-items: flex-end; }
+.rx-lines { padding-left: 1.2rem; margin: 12px 0; }
+.rx-lines li { margin-bottom: 10px; }
+.rx-print footer { margin-top: 32px; text-align: right; }
+@media print { .no-print { display: none !important; } }

@@ -29,6 +29,7 @@ import {
   type ClinicalNote,
   type Diagnosis,
   type Allergy,
+  type Prescription,
   NEEDS_REFERENCE,
 } from "@swen/core";
 import type { Db } from "./db";
@@ -328,11 +329,76 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
       if (toCreate.length) await tx.escalation.createMany({ data: toCreate, skipDuplicates: true });
     }
 
+    // ---- Prescriptions (last-write-wins) -------------------------------------
+    // Before movements, which may point at them. Only doctors prescribe or cancel.
+    if (body.prescriptions.length) {
+      const existing = new Map(
+        (await tx.prescription.findMany({ where: { id: { in: body.prescriptions.map((p) => p.id) } }, select: { id: true, facilityId: true, patientId: true, updatedAt: true } })).map((p) => [p.id, p]),
+      );
+      const patientsHere = new Set((await tx.patient.findMany({ where: { facilityId: ctx.facilityId, id: { in: [...new Set(body.prescriptions.map((p) => p.patientId))] } }, select: { id: true } })).map((p) => p.id));
+      const itemIds = [...new Set(body.prescriptions.map((p) => p.itemId).filter((x): x is string => !!x))];
+      const itemsHere = new Set(itemIds.length ? (await tx.item.findMany({ where: { facilityId: ctx.facilityId, id: { in: itemIds } }, select: { id: true } })).map((i) => i.id) : []);
+      const visitIds = [...new Set(body.prescriptions.map((p) => p.visitId).filter((x): x is string => !!x))];
+      const visitPatient = new Map(
+        visitIds.length ? (await tx.visit.findMany({ where: { facilityId: ctx.facilityId, id: { in: visitIds } }, select: { id: true, patientId: true } })).map((v) => [v.id, v.patientId]) : [],
+      );
+      const prescribers = new Set(["doctor", "supervisor"]);
+      for (const p of body.prescriptions) {
+        const ex = existing.get(p.id);
+        if (ex && (ex.facilityId !== ctx.facilityId || ex.patientId !== p.patientId)) {
+          reject(rejected, p.id, "other_facility");
+          continue;
+        }
+        if (!patientsHere.has(p.patientId)) {
+          reject(rejected, p.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(p.createdBy) || !staffIds.has(p.updatedBy)) {
+          reject(rejected, p.id, "unknown_staff");
+          continue;
+        }
+        if (!prescribers.has(staffRole.get(p.updatedBy) ?? "") || (!ex && !prescribers.has(staffRole.get(p.createdBy) ?? ""))) {
+          reject(rejected, p.id, "not_allowed");
+          continue;
+        }
+        if (p.itemId && !itemsHere.has(p.itemId)) {
+          reject(rejected, p.id, "unknown_item");
+          continue;
+        }
+        const data = {
+          visitId: p.visitId && visitPatient.get(p.visitId) === p.patientId ? p.visitId : null,
+          itemId: p.itemId ?? null,
+          drug: p.drug.trim(),
+          dose: p.dose.trim(),
+          route: p.route,
+          frequency: p.frequency,
+          durationDays: p.durationDays ?? null,
+          quantity: p.quantity,
+          instructions: p.instructions?.trim() || null,
+          allergyOverride: p.allergyOverride?.trim() || null,
+          cancelledAt: dn(p.cancelledAt),
+          cancelReason: p.cancelReason?.trim() || null,
+          updatedAt: clampFuture(p.updatedAt, now),
+          updatedBy: p.updatedBy,
+          deviceId: ctx.deviceId,
+        };
+        if (!ex) await tx.prescription.create({ data: { id: p.id, facilityId: ctx.facilityId, patientId: p.patientId, createdAt: d(p.createdAt), createdBy: p.createdBy, ...data } });
+        else if (incomingWins(ex.updatedAt, data.updatedAt)) await tx.prescription.update({ where: { id: p.id }, data });
+        else await tx.prescription.update({ where: { id: p.id }, data: { updatedAt: ex.updatedAt } }); // re-send newer copy
+        accepted.push(p.id);
+      }
+    }
+
     // ---- Stock movements (append-only) -------------------------------------
     if (body.movements.length) {
       const known = new Set((await tx.stockMovement.findMany({ where: { id: { in: body.movements.map((m) => m.id) }, facilityId: ctx.facilityId }, select: { id: true } })).map((m) => m.id));
       const items = new Set(
         (await tx.item.findMany({ where: { facilityId: ctx.facilityId, id: { in: [...new Set(body.movements.map((m) => m.itemId))] } }, select: { id: true } })).map((i) => i.id),
+      );
+      // A dispense may point at a prescription of the same patient and item.
+      const rxIds = [...new Set(body.movements.map((m) => m.prescriptionId).filter((x): x is string => !!x))];
+      const rxById = new Map(
+        rxIds.length ? (await tx.prescription.findMany({ where: { facilityId: ctx.facilityId, id: { in: rxIds } }, select: { id: true, patientId: true, itemId: true } })).map((r) => [r.id, r]) : [],
       );
       const toCreate = [];
       for (const m of body.movements) {
@@ -358,6 +424,8 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
           expiryDate: m.expiryDate ?? null,
           location: m.location ?? null,
           patientId: m.patientId ?? null,
+          prescriptionId:
+            m.prescriptionId && m.type === "dispense" && rxById.get(m.prescriptionId)?.patientId === m.patientId && rxById.get(m.prescriptionId)?.itemId === m.itemId ? m.prescriptionId : null,
           at: d(m.at),
           by: m.by,
           note: m.note ?? null,
@@ -771,10 +839,21 @@ export const toClosing = (c: { id: string; from: Date; to: Date; expected: unkno
 
 export const toMovement = (m: {
   id: string; itemId: string; type: string; quantity: number; lot: string | null; expiryDate: string | null; location: string | null;
-  patientId: string | null; at: Date; by: string; note: string | null;
+  patientId: string | null; prescriptionId: string | null; at: Date; by: string; note: string | null;
 }): StockMovement => ({
   id: m.id, itemId: m.itemId, type: m.type as StockMovement["type"], quantity: m.quantity, lot: m.lot, expiryDate: m.expiryDate,
-  location: m.location, patientId: m.patientId, at: iso(m.at), by: m.by, note: m.note,
+  location: m.location, patientId: m.patientId, prescriptionId: m.prescriptionId, at: iso(m.at), by: m.by, note: m.note,
+});
+
+export const toPrescription = (p: {
+  id: string; patientId: string; visitId: string | null; itemId: string | null; drug: string; dose: string; route: string; frequency: string;
+  durationDays: number | null; quantity: number; instructions: string | null; allergyOverride: string | null; cancelledAt: Date | null; cancelReason: string | null;
+  createdAt: Date; createdBy: string; updatedAt: Date; updatedBy: string;
+}): Prescription => ({
+  id: p.id, patientId: p.patientId, visitId: p.visitId, itemId: p.itemId, drug: p.drug, dose: p.dose, route: p.route as Prescription["route"],
+  frequency: p.frequency as Prescription["frequency"], durationDays: p.durationDays, quantity: p.quantity, instructions: p.instructions,
+  allergyOverride: p.allergyOverride, cancelledAt: isoN(p.cancelledAt), cancelReason: p.cancelReason,
+  createdAt: iso(p.createdAt), createdBy: p.createdBy, updatedAt: iso(p.updatedAt), updatedBy: p.updatedBy,
 });
 
 export const toStaff = (s: { id: string; name: string; role: string; active: boolean; pinSetAt: Date }): Staff => ({
@@ -795,7 +874,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
 
   // All reads must come from ONE snapshot. Otherwise a push committing between
   // two queries could put a later seq in this page and an earlier one in no page.
-  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies] = await db.$transaction(
+  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions] = await db.$transaction(
     async (tx) => [
       await tx.facility.findUniqueOrThrow({ where: { id: facilityId }, select: { id: true, name: true, mewsConfig: true } }),
       await listStaff(tx, facilityId),
@@ -813,6 +892,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
       await tx.clinicalNote.findMany({ where, ...page }),
       await tx.diagnosis.findMany({ where, ...page }),
       await tx.allergy.findMany({ where, ...page }),
+      await tx.prescription.findMany({ where, ...page }),
     ] as const,
     { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 },
   );
@@ -831,7 +911,8 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     | { seq: bigint; kind: "closings"; v: CashClosing }
     | { seq: bigint; kind: "notes"; v: ClinicalNote }
     | { seq: bigint; kind: "diagnoses"; v: Diagnosis }
-    | { seq: bigint; kind: "allergies"; v: Allergy };
+    | { seq: bigint; kind: "allergies"; v: Allergy }
+    | { seq: bigint; kind: "prescriptions"; v: Prescription };
 
   const all: Tagged[] = [
     ...patients.map((r) => ({ seq: r.seq, kind: "patients" as const, v: toPatient(r) })),
@@ -848,10 +929,11 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     ...notes.map((r) => ({ seq: r.seq, kind: "notes" as const, v: toNote(r) })),
     ...diagnoses.map((r) => ({ seq: r.seq, kind: "diagnoses" as const, v: toDiagnosis(r) })),
     ...allergies.map((r) => ({ seq: r.seq, kind: "allergies" as const, v: toAllergy(r) })),
+    ...prescriptions.map((r) => ({ seq: r.seq, kind: "prescriptions" as const, v: toPrescription(r) })),
   ].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
 
   const taken = all.slice(0, limit);
-  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [] };
+  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [] };
   for (const t of taken) (changes[t.kind] as unknown[]).push(t.v);
 
   return {

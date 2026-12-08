@@ -89,3 +89,13 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **Verification.** core 121 (6 new), server 26 sync tests (2 new: role refusal, removal rules), field: clinical storage test (encryption at rest) and the full UI flow against a running server (doctor calls in, records history, exam, allergy Penisilin severe, diagnosis B54 Malarya, plan, finishes; server rows checked); two-tablet sync test.
 
 **Migration:** `20261208000000_consultation` (new tables only).
+
+## 2026-12-08 — Prescriptions and pharmacy (roadmap item 3)
+
+**What changed.** In the consultation the doctor adds medicines: from the facility's stock (search in Kreyòl or French) or "buy outside" (free text), with dose, route, how often and number of days; the quantity to give is worked out (dose × times a day × days) and can be changed. A medicine in the same family as a recorded allergy (e.g. Amoxicillin with a penicillin allergy) shows a red warning and can only be added with a written reason, which the pharmacy and the dashboard also see. Saving shows the **Òdonans** (prescription) to print for the patient. New **Famasi** screen (home screen for the pharmacy role, also in the supervisor's menu): patients with medicines still to give, oldest first; for each medicine, what is left and what is in usable stock; "Bay" gives it from the lots that expire first (never expired stock), records it against the prescription, and puts priced items on the bill. Partial dispensing is tracked when stock runs short. Doctors can stop a medicine with a reason from the patient page. The dashboard patient page lists prescriptions with given/prescribed quantity and status.
+
+**Safety.** Only doctors and supervisors can create or change prescriptions (server refuses others, `not_allowed`). Stock given only counts toward a prescription when it is a dispense for the same patient and medicine.
+
+**Verification.** core (prescription helpers), server 27 sync tests (prescriptions: role refusal, linking rules), field: dispensing test (earliest-expiry lot first, expired lot untouched, shortfall, bill) and the full UI flow against a running server (doctor prescribes Amoxicillin despite penicillin allergy with a reason, Paracetamol, Vitamin C outside; printed prescription checked; pharmacist gives both; queue empties; server rows checked).
+
+**Migration:** `20261208010000_prescriptions` (new table, one new nullable column on StockMovement).

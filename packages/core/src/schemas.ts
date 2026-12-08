@@ -190,6 +190,44 @@ export const AllergySchema = z.object({
 });
 export type Allergy = z.infer<typeof AllergySchema>;
 
+// ---- Prescriptions --------------------------------------------------------------
+
+export const Frequency = z.enum(["once", "daily", "bid", "tid", "qid", "q6h", "q8h", "prn"]);
+export type Frequency = z.infer<typeof Frequency>;
+export const Route = z.enum(["po", "iv", "im", "sc", "topical", "inhaled", "rectal", "vaginal", "eye", "ear", "other"]);
+export type Route = z.infer<typeof Route>;
+
+/**
+ * One medicine prescribed by a doctor. Last write wins (a doctor may cancel
+ * it); what was actually given is the stock movements that point at it.
+ */
+export const PrescriptionSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  /** Item from the facility's stock; null when the patient must buy it outside. */
+  itemId: uuid.nullable().optional(),
+  /** Medicine name as written on the prescription. */
+  drug: z.string().min(1).max(160),
+  /** E.g. "500 mg", "1 tablet", "5 ml". */
+  dose: z.string().min(1).max(60),
+  route: Route,
+  frequency: Frequency,
+  durationDays: z.number().int().min(0).max(365).nullable().optional(),
+  /** Units to give from stock (tablets, bottles…). */
+  quantity: z.number().int().min(0).max(10_000),
+  instructions: z.string().max(500).nullable().optional(),
+  /** The doctor saw an allergy warning and prescribed anyway; the reason is kept. */
+  allergyOverride: z.string().max(300).nullable().optional(),
+  cancelledAt: isoDateTime.nullable().optional(),
+  cancelReason: z.string().max(300).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+  updatedAt: isoDateTime,
+  updatedBy: uuid,
+});
+export type Prescription = z.infer<typeof PrescriptionSchema>;
+
 // ---- Billing ----------------------------------------------------------------------
 // Amounts are integers in centimes (1 HTG = 100 centimes): no rounding errors.
 
@@ -343,6 +381,8 @@ export const StockMovementSchema = z.object({
   expiryDate: isoDate.nullable().optional(),
   location: z.string().max(60).nullable().optional(),
   patientId: uuid.nullable().optional(),
+  /** The prescription this dispense fills, if any. */
+  prescriptionId: uuid.nullable().optional(),
   at: isoDateTime,
   by: uuid,
   note: z.string().max(500).nullable().optional(),
@@ -376,6 +416,7 @@ export const PushRequestSchema = z.object({
   notes: z.array(ClinicalNoteSchema).max(PUSH_BATCH_LIMIT).default([]),
   diagnoses: z.array(DiagnosisSchema).max(PUSH_BATCH_LIMIT).default([]),
   allergies: z.array(AllergySchema).max(PUSH_BATCH_LIMIT).default([]),
+  prescriptions: z.array(PrescriptionSchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
 /** A push body before defaults are filled in: lists that are left out are empty. */
@@ -430,6 +471,7 @@ export interface PullResponse {
     notes?: ClinicalNote[];
     diagnoses?: Diagnosis[];
     allergies?: Allergy[];
+    prescriptions?: Prescription[];
     equipment: Equipment[];
   };
 }

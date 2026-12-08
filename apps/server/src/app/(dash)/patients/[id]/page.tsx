@@ -1,4 +1,4 @@
-import { ageInYears, DASHBOARD_ACTOR_ID, effectiveObservations, formatHtg, summarizeBill, voidedIds, type MessageKey, type MewsLevel, type PaymentMethod } from "@swen/core";
+import { ageInYears, DASHBOARD_ACTOR_ID, dispensedByPrescription, prescriptionState, effectiveObservations, formatHtg, summarizeBill, voidedIds, type MessageKey, type MewsLevel, type PaymentMethod } from "@swen/core";
 import { notFound } from "next/navigation";
 import { MewsBadge, MewsTrend, Section, Stat } from "@/components/ui";
 import { db } from "@/lib/db";
@@ -17,7 +17,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
 
   const patient = await db().patient.findFirst({ where: { id, facilityId: facility.id } });
   if (!patient) notFound();
-  const [observations, escalations, names, equipment, devices, visits, charges, payments] = await Promise.all([
+  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements] = await Promise.all([
     db().observation.findMany({ where: { patientId: id }, orderBy: { recordedAt: "desc" }, take: 200 }),
     db().escalation.findMany({ where: { patientId: id }, orderBy: { at: "desc" } }),
     staffNames(db(), facility.id),
@@ -26,7 +26,10 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
     db().visit.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "desc" }, take: 100 }),
     db().charge.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "asc" } }),
     db().payment.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "asc" } }),
+    db().prescription.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "desc" }, take: 100 }),
+    db().stockMovement.findMany({ where: { patientId: id, facilityId: facility.id, prescriptionId: { not: null } }, select: { type: true, quantity: true, prescriptionId: true } }),
   ]);
+  const given = dispensedByPrescription(rxMovements);
   const bill = summarizeBill(charges, payments.map((p) => ({ amount: p.amount, method: p.method as PaymentMethod })));
   const cancelledLines = voidedIds(charges);
   const identity: [MessageKey, string | null][] = [
@@ -110,6 +113,62 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
                     <td>{t(`visit.status.${v.status}` as MessageKey)}</td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title={t("rx.prescriptions")}>
+        {prescriptions.length === 0 ? (
+          <p className="muted">{t("common.none")}</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("dash.when")}</th>
+                  <th>{t("rx.title")}</th>
+                  <th>{t("rx.quantity")}</th>
+                  <th>{t("dash.status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {prescriptions.map((p) => {
+                  const g = given.get(p.id) ?? 0;
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        {fmtDateTime(p.createdAt)}
+                        <br />
+                        <small className="muted">{who(p.createdBy)}</small>
+                      </td>
+                      <td>
+                        <strong>{p.drug}</strong>
+                        <br />
+                        <small>
+                          {[p.dose, t(`rx.route.${p.route}` as MessageKey), t(`rx.freq.${p.frequency}` as MessageKey), p.durationDays ? t("rx.forDays", { n: p.durationDays }) : null, p.instructions].filter(Boolean).join(" · ")}
+                        </small>
+                        {p.allergyOverride && (
+                          <>
+                            <br />
+                            <small className="danger">⚠ {p.allergyOverride}</small>
+                          </>
+                        )}
+                      </td>
+                      <td>{p.itemId ? `${g} / ${p.quantity}` : "—"}</td>
+                      <td>
+                        {t(`rx.state.${prescriptionState(p, g)}` as MessageKey)}
+                        {p.cancelReason && (
+                          <>
+                            <br />
+                            <small className="muted">{p.cancelReason}</small>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
