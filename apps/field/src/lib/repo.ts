@@ -384,7 +384,7 @@ export async function movementsFor(itemId: string, db: SwenDb = localDb()): Prom
   return rows.sort((a, b) => b.at.localeCompare(a.at));
 }
 
-export type MovementInput = Pick<StockMovement, "itemId" | "type" | "quantity"> & Partial<Pick<StockMovement, "lot" | "expiryDate" | "patientId" | "note" | "location">>;
+export type MovementInput = Pick<StockMovement, "itemId" | "type" | "quantity"> & Partial<Pick<StockMovement, "lot" | "expiryDate" | "patientId" | "prescriptionId" | "note" | "location">>;
 
 export async function addMovements(session: Session, inputs: MovementInput[], db: SwenDb = localDb()): Promise<StockMovement[]> {
   const at = await nowIso(db);
@@ -397,6 +397,7 @@ export async function addMovements(session: Session, inputs: MovementInput[], db
     expiryDate: m.expiryDate || null,
     location: m.location ?? null,
     patientId: m.patientId ?? null,
+    prescriptionId: m.prescriptionId ?? null,
     at,
     by: session.staff.id,
     note: m.note?.trim() || null,
@@ -422,6 +423,7 @@ export async function pendingCount(db: SwenDb = localDb()): Promise<number> {
     db.notes.where("dirty").equals(1).count(),
     db.diagnoses.where("dirty").equals(1).count(),
     db.allergies.where("dirty").equals(1).count(),
+    db.prescriptions.where("dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }

@@ -53,6 +53,7 @@ model Facility {
   notes           ClinicalNote[]
   diagnoses       Diagnosis[]
   allergies       Allergy[]
+  prescriptions   Prescription[]
 }
 
 model Device {
@@ -297,6 +298,8 @@ model StockMovement {
   expiryDate String?
   location   String?
   patientId  String?  @db.Uuid
+  /// The prescription this dispense fills.
+  prescriptionId String? @db.Uuid
   at         DateTime
   by         String   @db.Uuid
   note       String?
@@ -530,6 +533,38 @@ model Allergy {
   deviceId     String?  @db.Uuid
   receivedAt   DateTime @default(now())
   seq          BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+}
+
+/// A medicine prescribed by a doctor. Last write wins (cancellation);
+/// what was given is the stock movements that point at it.
+model Prescription {
+  id             String    @id @db.Uuid
+  facilityId     String    @db.Uuid
+  patientId      String    @db.Uuid
+  visitId        String?   @db.Uuid
+  itemId         String?   @db.Uuid
+  drug           String
+  dose           String
+  route          String
+  frequency      String
+  durationDays   Int?
+  quantity       Int
+  instructions   String?
+  allergyOverride String?
+  cancelledAt    DateTime?
+  cancelReason   String?
+  createdAt      DateTime
+  createdBy      String    @db.Uuid
+  updatedAt      DateTime
+  updatedBy      String    @db.Uuid
+  deviceId       String?   @db.Uuid
+  receivedAt     DateTime  @default(now())
+  seq            BigInt    @default(0)
 
   facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
 

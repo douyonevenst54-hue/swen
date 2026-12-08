@@ -220,8 +220,41 @@ suite("field app UI flow (Kreyòl)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Malarya B54/ }));
     expect(screen.getAllByText("Maladi pou deklare").length).toBeGreaterThan(0);
     typeInto(screen.getByLabelText(/Plan \(tretman/), "TDR malarya, Parasetamòl");
+
+    // Prescribe: Amoxicillin is a penicillin, so the allergy blocks it until a reason is given.
+    typeInto(screen.getByLabelText("Medikaman (tape 2 lèt)"), "Amok");
+    const amoxButton = await screen.findByRole("button", { name: /Amoksisilin 500 mg/ });
+    expect(within(amoxButton).getByText("Alèji")).toBeTruthy();
+    fireEvent.click(amoxButton);
+    await screen.findByText(/Pasyan sa a alèjik a: Penisilin/);
+    fireEvent.change(screen.getByLabelText("Konbyen fwa"), { target: { value: "bid" } });
+    fireEvent.change(screen.getByLabelText("Jou"), { target: { value: "5" } });
+    expect((screen.getByLabelText(/^Kantite pou bay/) as HTMLInputElement).value).toBe("10");
+    expect((screen.getByRole("button", { name: "Mete l nan preskripsyon an" }) as HTMLButtonElement).disabled).toBe(true);
+    typeInto(screen.getByLabelText("Rezon pou preskri malgre alèji a"), "Alèji a se gratèl sèlman, pa gen lòt opsyon");
+    fireEvent.click(screen.getByRole("button", { name: "Mete l nan preskripsyon an" }));
+    typeInto(screen.getByLabelText("Medikaman (tape 2 lèt)"), "Parasetam");
+    fireEvent.click(await screen.findByRole("button", { name: /Parasetamòl 500 mg/ }));
+    fireEvent.change(screen.getByLabelText("Jou"), { target: { value: "3" } });
+    expect((screen.getByLabelText(/^Kantite pou bay/) as HTMLInputElement).value).toBe("9");
+    fireEvent.click(screen.getByRole("button", { name: "Mete l nan preskripsyon an" }));
+    typeInto(screen.getByLabelText("Medikaman (tape 2 lèt)"), "Vitamin C");
+    fireEvent.click(await screen.findByRole("button", { name: /Pa nan stòk nou: «Vitamin C»/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Mete l nan preskripsyon an" }));
+
     fireEvent.click(screen.getByRole("button", { name: "Anrejistre epi fini vizit la" }));
-    await screen.findByRole("button", { name: /Fini jodi a/ }, { timeout: 5000 });
+    // Saving with prescriptions shows the prescription to print for the patient.
+    await screen.findByRole("heading", { name: "Òdonans" }, { timeout: 5000 });
+    const printed = await waitFor(() => {
+      const el = document.querySelector(".rx-print");
+      if (!el) throw new Error("prescription not shown yet");
+      return el.textContent!;
+    });
+    expect(printed).toMatch(/Jan Batis Pyè/);
+    expect(printed).toMatch(/Amoksisilin 500 mg.*2 fwa pa jou · 5 jou · 10 inite/);
+    expect(printed).toMatch(/Parasetamòl 500 mg.*3 fwa pa jou · 3 jou · 9 inite/);
+    expect(printed).toMatch(/Vitamin C — achte deyò/);
+    expect(printed).toMatch(/Doktè Demo/);
 
     // The patient page shows the allergy and the consultation.
     act(() => {
@@ -230,12 +263,59 @@ suite("field app UI flow (Kreyòl)", () => {
     await screen.findByText(/ALÈJI: Penisilin/, {}, { timeout: 5000 });
     await screen.findByText("TDR malarya, Parasetamòl");
     expect(screen.getAllByText(/B54 · Malarya/).length).toBeGreaterThan(0);
+    expect(document.querySelectorAll(".panel .plain-list li").length).toBeGreaterThan(0);
+    await screen.findByText("Achte deyò");
+
+    // ---- Pharmacy: gives what was prescribed, from stock --------------------------------------
+    act(() => {
+      window.location.hash = "#/ward";
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Fèmen" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Famasi Demo/ }, { timeout: 10_000 }));
+    for (const d of "333333") fireEvent.click(screen.getByRole("button", { name: d }));
+    fireEvent.click(screen.getByRole("button", { name: "Louvri" }));
+    await screen.findByRole("heading", { name: "Famasi" }, { timeout: 10_000 });
+    const rxRow = await waitFor(
+      () => {
+        const a = document.querySelector(`.queue-row a[href="#/pharmacy/${deskPatientId}"]`);
+        if (!a) throw new Error("not in the pharmacy list yet");
+        return a as HTMLAnchorElement;
+      },
+      { timeout: 5000 },
+    );
+    expect(rxRow.textContent).toMatch(/Amoksisilin 500 mg, Parasetamòl 500 mg|Parasetamòl 500 mg, Amoksisilin 500 mg/);
+    act(() => {
+      window.location.hash = `#/pharmacy/${deskPatientId}`;
+    });
+    await screen.findByText(/ALÈJI: Penisilin/, {}, { timeout: 5000 });
+    await screen.findByText(/Alèji a se gratèl sèlman/);
+    for (const drug of ["Parasetamòl 500 mg", "Amoksisilin 500 mg"]) {
+      const card = (await screen.findByText(drug, { selector: ".panel strong" })).closest("section")!;
+      fireEvent.click(within(card).getByRole("button", { name: "Bay" }));
+      await screen.findByText(new RegExp(`bay: ${drug}`), {}, { timeout: 5000 });
+    }
+    await screen.findByText("Tout bagay deja bay.", {}, { timeout: 5000 });
+    act(() => {
+      window.location.hash = "#/pharmacy";
+    });
+    await screen.findByRole("heading", { name: "Famasi" });
+    await waitFor(() => expect(document.querySelector(`.queue-row a[href="#/pharmacy/${deskPatientId}"]`)).toBeNull());
 
     // ---- Cash desk: the consultation was billed at check-in ---------------------------------
     act(() => {
       window.location.hash = "#/ward";
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Fèmen" }));
+    // A sync can redraw the screen under the tap; tap again until the lock screen shows.
+    await waitFor(
+      () => {
+        if (!screen.queryByRole("radio", { name: /Kesye Demo/ })) {
+          const b = screen.queryByRole("button", { name: "Fèmen" });
+          if (b) fireEvent.click(b);
+        }
+        expect(screen.queryByRole("radio", { name: /Kesye Demo/ })).toBeTruthy();
+      },
+      { timeout: 10_000 },
+    );
     fireEvent.click(await screen.findByRole("radio", { name: /Kesye Demo/ }, { timeout: 10_000 }));
     for (const d of "555555") fireEvent.click(screen.getByRole("button", { name: d }));
     fireEvent.click(screen.getByRole("button", { name: "Louvri" }));

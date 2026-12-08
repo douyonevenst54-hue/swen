@@ -6,6 +6,8 @@ import { useApp, useSession } from "../app/store";
 import { addAllergy, addDiagnoses, addNote, allergiesFor, diagnosesFor, DOCTOR_ROLES, notesFor, removeAllergy, removeDiagnosis, type DiagnosisInput } from "../lib/clinical";
 import type { ObservationRow, VisitRow } from "../lib/db";
 import { getPatient, getVisit, observationsFor, updateVisit, type LocalPatient } from "../lib/repo";
+import { addPrescriptions } from "../lib/prescriptions";
+import { PrescriptionEditor, type RxDraft } from "./Prescribe";
 
 type Draft = DiagnosisInput & { key: string; notifiable?: boolean };
 
@@ -23,6 +25,7 @@ export function Consult({ visitId }: { visitId: string }) {
   const [assessment, setAssessment] = useState("");
   const [plan, setPlan] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [rx, setRx] = useState<RxDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,7 +66,7 @@ export function Consult({ visitId }: { visitId: string }) {
     );
 
   const age = ageInYears(patient.birthYear);
-  const nothing = !history.trim() && !exam.trim() && !assessment.trim() && !plan.trim() && drafts.length === 0;
+  const nothing = !history.trim() && !exam.trim() && !assessment.trim() && !plan.trim() && drafts.length === 0 && rx.length === 0;
 
   async function save(finish: boolean) {
     if (nothing || !visit) return setError(t("consult.empty"));
@@ -72,10 +75,12 @@ export function Consult({ visitId }: { visitId: string }) {
     try {
       await addNote(session, { patientId: visit.patientId, visitId: visit.id, kind: "consultation", history, exam, assessment, plan });
       await addDiagnoses(session, visit.patientId, visit.id, drafts);
+      await addPrescriptions(session, visit.patientId, visit.id, rx);
       if (finish) await updateVisit(session, visit.id, { status: "done" });
       else if (visit.status === "waiting" || visit.status === "triaged") await updateVisit(session, visit.id, { status: "consulting" });
       changed();
-      go(finish ? "/queue" : `/patient/${visit.patientId}`);
+      // With prescriptions, show the printable prescription for the patient.
+      go(rx.length ? `/visit/${visit.id}/prescription` : finish ? "/queue" : `/patient/${visit.patientId}`);
     } finally {
       setBusy(false);
     }
@@ -142,6 +147,8 @@ export function Consult({ visitId }: { visitId: string }) {
           </Field>
 
           <DiagnosisPicker drafts={drafts} setDrafts={setDrafts} locale={locale} saved={existing.active} onRemoveSaved={async (id) => (await removeDiagnosis(session, id), changed())} />
+
+          <PrescriptionEditor drafts={rx} setDrafts={setRx} allergies={allergies} />
 
           <Field label={t("consult.plan")}>
             <textarea rows={4} value={plan} onChange={(e) => setPlan(e.target.value)} maxLength={5000} />
