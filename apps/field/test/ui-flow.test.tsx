@@ -242,8 +242,23 @@ suite("field app UI flow (Kreyòl)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Pa nan stòk nou: «Vitamin C»/ }));
     fireEvent.click(screen.getByRole("button", { name: "Mete l nan preskripsyon an" }));
 
+    // A warning sign: fever with rash (measles?) is reported immediately.
+    fireEvent.click(screen.getByLabelText("Lafyèv ak bouton sou po"));
+
     fireEvent.click(screen.getByRole("button", { name: "Anrejistre epi fini vizit la" }));
-    // Saving with prescriptions shows the prescription to print for the patient.
+    // Malaria is notifiable and the sign was ticked: the protocol screen comes first.
+    await screen.findByRole("heading", { name: "Maladi pou deklare" }, { timeout: 5000 });
+    const malariaCase = (await screen.findByText(/Malarya \(B54\)/)).closest("section")!;
+    const rashCase = screen.getByText("Lafyèv ak bouton sou po", { selector: "strong" }).closest("section")!;
+    expect(within(rashCase).getByText("Deklare touswit")).toBeTruthy();
+    expect(within(rashCase).getByText(/Prekosyon lè/)).toBeTruthy();
+    expect(within(malariaCase).getByText(/moustikè/)).toBeTruthy();
+    fireEvent.click(within(malariaCase).getByLabelText("Echantiyon pran"));
+    fireEvent.click(within(malariaCase).getByRole("button", { name: "Deklare ka a" }));
+    await waitFor(() => expect(screen.queryByText(/Malarya \(B54\)/)).toBeNull(), { timeout: 5000 });
+    // The rash case is left for later: it stays on the alert ladder.
+    fireEvent.click(screen.getByRole("button", { name: /^Pita/ }));
+    // Then the prescription to print for the patient.
     await screen.findByRole("heading", { name: "Òdonans" }, { timeout: 5000 });
     const printed = await waitFor(() => {
       const el = document.querySelector(".rx-print");
@@ -300,6 +315,56 @@ suite("field app UI flow (Kreyòl)", () => {
     });
     await screen.findByRole("heading", { name: "Famasi" });
     await waitFor(() => expect(document.querySelector(`.queue-row a[href="#/pharmacy/${deskPatientId}"]`)).toBeNull());
+
+    // ---- Focal point: the undeclared immediate case is waiting -------------------------------
+    await waitFor(
+      () => {
+        if (!screen.queryByRole("radio", { name: /Pwen Fokal Demo/ })) {
+          const b = screen.queryByRole("button", { name: "Fèmen" });
+          if (b) fireEvent.click(b);
+        }
+        expect(screen.queryByRole("radio", { name: /Pwen Fokal Demo/ })).toBeTruthy();
+      },
+      { timeout: 10_000 },
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Pwen Fokal Demo/ }));
+    for (const d of "666666") fireEvent.click(screen.getByRole("button", { name: d }));
+    fireEvent.click(screen.getByRole("button", { name: "Louvri" }));
+    await screen.findByRole("heading", { name: "Siveyans" }, { timeout: 10_000 });
+    // Several runs against one server can leave older cases: open this patient's from the patient page.
+    await waitFor(() => expect([...document.querySelectorAll(".queue-row a")].some((x) => x.textContent?.includes("Lafyèv ak bouton sou po") && x.textContent.includes("Pou avèti MSPP"))).toBe(true), { timeout: 5000 });
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    const casesPanel = await waitFor(() => {
+      const el = document.querySelector(".surv-panel");
+      if (!el) throw new Error("no cases panel yet");
+      return el as HTMLElement;
+    });
+    expect(within(casesPanel).getByText("Malarya (B54)").closest("a")!.textContent).toMatch(/Deklare/);
+    const caseLink = within(casesPanel).getByText("Lafyèv ak bouton sou po").closest("a")!;
+    expect(caseLink.textContent).toMatch(/Doktè dwe deklare/);
+    expect(caseLink.textContent).toMatch(/Pou avèti MSPP/);
+    act(() => {
+      window.location.hash = caseLink.getAttribute("href")!;
+    });
+    await screen.findByText(/Poko deklare/, {}, { timeout: 5000 });
+    const declare = screen.getByRole("heading", { name: "Deklare ka a" }).closest("section")!;
+    fireEvent.click(within(declare).getByLabelText("Pasyan an izole"));
+    fireEvent.click(within(declare).getByRole("button", { name: "Deklare ka a" }));
+    await waitFor(() => expect(screen.queryByText(/Poko deklare/)).toBeNull(), { timeout: 5000 });
+    fireEvent.click(screen.getByRole("button", { name: "MSPP okouran" }));
+    typeInto(screen.getByLabelText(/Kijan, e kilès nan MSPP/), "Rele DSO Sant, Mme Joseph");
+    fireEvent.click(screen.getByRole("button", { name: "Anrejistre" }));
+    await waitFor(() => expect(screen.queryByText(/fòk MSPP okouran/)).toBeNull(), { timeout: 5000 });
+    expect(screen.getByText("Rele DSO Sant, Mme Joseph")).toBeTruthy();
+    act(() => {
+      window.location.hash = "#/surveillance";
+    });
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    await waitFor(() => expect(document.querySelector(".surv-panel")?.textContent).not.toMatch(/dwe deklare|avèti MSPP/), { timeout: 5000 });
 
     // ---- Cash desk: the consultation was billed at check-in ---------------------------------
     act(() => {

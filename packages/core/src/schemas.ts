@@ -16,7 +16,7 @@ const isoDateTime = z.string().datetime({ offset: true });
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const optNum = z.number().finite().nullable().optional();
 
-export const Role = z.enum(["nurse", "doctor", "pharmacy", "supervisor", "reception", "cashier"]);
+export const Role = z.enum(["nurse", "doctor", "pharmacy", "supervisor", "reception", "cashier", "focal"]);
 export type Role = z.infer<typeof Role>;
 
 export const Sex = z.enum(["F", "M", "U"]);
@@ -403,6 +403,33 @@ export type Staff = z.infer<typeof StaffSchema>;
 
 export const PUSH_BATCH_LIMIT = 200;
 
+export const SurveillanceEventKind = z.enum(["opened", "declared", "isolated", "sample", "focal_informed", "mspp_notified", "closed"]);
+export type SurveillanceEventKind = z.infer<typeof SurveillanceEventKind>;
+export const SurveillanceOutcome = z.enum(["confirmed", "ruled_out", "other"]);
+export type SurveillanceOutcome = z.infer<typeof SurveillanceOutcome>;
+
+/**
+ * One step in a surveillance case (append-only). A case opens when a doctor
+ * records a notifiable diagnosis or a warning sign; later steps (declared,
+ * isolated, sample, focal point and MSPP informed, closed) share its caseId.
+ */
+export const SurveillanceEventSchema = z.object({
+  id: uuid,
+  caseId: uuid,
+  patientId: uuid,
+  visitId: uuid.nullable().optional(),
+  kind: SurveillanceEventKind,
+  /** On "opened": ICD-10 code, or "syn:<key>" for a warning sign. */
+  trigger: z.string().max(20).nullable().optional(),
+  label: z.string().max(200).nullable().optional(),
+  diagnosisId: uuid.nullable().optional(),
+  outcome: SurveillanceOutcome.nullable().optional(),
+  note: z.string().max(500).nullable().optional(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+});
+export type SurveillanceEvent = z.infer<typeof SurveillanceEventSchema>;
+
 export const PushRequestSchema = z.object({
   patients: z.array(PatientSchema).max(PUSH_BATCH_LIMIT).default([]),
   visits: z.array(VisitSchema).max(PUSH_BATCH_LIMIT).default([]),
@@ -417,6 +444,7 @@ export const PushRequestSchema = z.object({
   diagnoses: z.array(DiagnosisSchema).max(PUSH_BATCH_LIMIT).default([]),
   allergies: z.array(AllergySchema).max(PUSH_BATCH_LIMIT).default([]),
   prescriptions: z.array(PrescriptionSchema).max(PUSH_BATCH_LIMIT).default([]),
+  surveillance: z.array(SurveillanceEventSchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
 /** A push body before defaults are filled in: lists that are left out are empty. */
@@ -472,6 +500,7 @@ export interface PullResponse {
     diagnoses?: Diagnosis[];
     allergies?: Allergy[];
     prescriptions?: Prescription[];
+    surveillance?: SurveillanceEvent[];
     equipment: Equipment[];
   };
 }

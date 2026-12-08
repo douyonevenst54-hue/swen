@@ -30,6 +30,7 @@ import {
   type Diagnosis,
   type Allergy,
   type Prescription,
+  type SurveillanceEvent,
   NEEDS_REFERENCE,
 } from "@swen/core";
 import type { Db } from "./db";
@@ -646,7 +647,7 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
           continue;
         }
         // Any clinician (and the pharmacy) may record an allergy: missing one is the danger.
-        const problem = check(a, new Set([...CLINICAL, "pharmacy"]));
+        const problem = check(a, new Set([...CLINICAL, "pharmacy", "focal"]));
         if (problem) {
           reject(rejected, a.id, problem as RejectReason);
           continue;
@@ -668,6 +669,69 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
         });
         allergyIds.add(a.id);
         accepted.push(a.id);
+      }
+    }
+
+    // ---- Surveillance case events (append-only) ------------------------------
+    if (body.surveillance.length) {
+      const evs = body.surveillance;
+      const patientsHere = new Set((await tx.patient.findMany({ where: { facilityId: ctx.facilityId, id: { in: [...new Set(evs.map((e) => e.patientId))] } }, select: { id: true } })).map((p) => p.id));
+      const known = new Set((await tx.surveillanceEvent.findMany({ where: { id: { in: evs.map((e) => e.id) } }, select: { id: true } })).map((e) => e.id));
+      // caseId → patient, from the server and from "opened" events earlier in this batch.
+      const casePatient = new Map(
+        (await tx.surveillanceEvent.findMany({ where: { facilityId: ctx.facilityId, kind: "opened", caseId: { in: [...new Set(evs.map((e) => e.caseId))] } }, select: { caseId: true, patientId: true } })).map((e) => [e.caseId, e.patientId]),
+      );
+      const visitIds = [...new Set(evs.map((e) => e.visitId).filter((x): x is string => !!x))];
+      const visitPatient = new Map(visitIds.length ? (await tx.visit.findMany({ where: { facilityId: ctx.facilityId, id: { in: visitIds } }, select: { id: true, patientId: true } })).map((v) => [v.id, v.patientId]) : []);
+      // Opening and declaring a case: any clinician or the focal point. Reporting to MSPP and closing: doctors and the focal point.
+      const OPEN = new Set(["doctor", "supervisor", "nurse", "focal"]);
+      const REPORT = new Set(["doctor", "supervisor", "focal"]);
+      for (const e of [...evs].sort((a, b) => Number(a.kind !== "opened") - Number(b.kind !== "opened"))) {
+        if (known.has(e.id)) {
+          accepted.push(e.id);
+          continue;
+        }
+        if (!patientsHere.has(e.patientId)) {
+          reject(rejected, e.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(e.createdBy)) {
+          reject(rejected, e.id, "unknown_staff");
+          continue;
+        }
+        const role = staffRole.get(e.createdBy) ?? "";
+        if (!(e.kind === "mspp_notified" || e.kind === "closed" ? REPORT : OPEN).has(role)) {
+          reject(rejected, e.id, "not_allowed");
+          continue;
+        }
+        if (e.kind === "opened") {
+          if (!e.trigger?.trim() || casePatient.has(e.caseId)) {
+            reject(rejected, e.id, "invalid"); // no trigger, or a second opening of the same case
+            continue;
+          }
+        } else {
+          const owner = casePatient.get(e.caseId);
+          if (owner === undefined) {
+            reject(rejected, e.id, "unknown_observation"); // its case has not arrived yet
+            continue;
+          }
+          if (owner !== e.patientId) {
+            reject(rejected, e.id, "invalid");
+            continue;
+          }
+        }
+        await tx.surveillanceEvent.create({
+          data: {
+            id: e.id, facilityId: ctx.facilityId, caseId: e.caseId, patientId: e.patientId,
+            visitId: e.visitId && visitPatient.get(e.visitId) === e.patientId ? e.visitId : null,
+            kind: e.kind, trigger: e.kind === "opened" ? normalizeTrigger(e.trigger!) : null,
+            label: e.label?.trim() || null, diagnosisId: e.diagnosisId ?? null, outcome: e.kind === "closed" ? (e.outcome ?? "other") : null,
+            note: e.note?.trim() || null, createdAt: clampFuture(e.createdAt, now), createdBy: e.createdBy, deviceId: ctx.deviceId,
+          },
+        });
+        if (e.kind === "opened") casePatient.set(e.caseId, e.patientId);
+        known.add(e.id);
+        accepted.push(e.id);
       }
     }
 
@@ -856,6 +920,20 @@ export const toPrescription = (p: {
   createdAt: iso(p.createdAt), createdBy: p.createdBy, updatedAt: iso(p.updatedAt), updatedBy: p.updatedBy,
 });
 
+/** ICD-10 codes in capitals ("B54"); warning signs as "syn:<key>" in lower case. */
+export function normalizeTrigger(raw: string): string {
+  const t = raw.trim();
+  return /^syn:/i.test(t) ? `syn:${t.slice(4).toLowerCase()}` : t.toUpperCase();
+}
+
+export const toSurveillance = (e: {
+  id: string; caseId: string; patientId: string; visitId: string | null; kind: string; trigger: string | null; label: string | null;
+  diagnosisId: string | null; outcome: string | null; note: string | null; createdAt: Date; createdBy: string;
+}): SurveillanceEvent => ({
+  id: e.id, caseId: e.caseId, patientId: e.patientId, visitId: e.visitId, kind: e.kind as SurveillanceEvent["kind"], trigger: e.trigger, label: e.label,
+  diagnosisId: e.diagnosisId, outcome: e.outcome as SurveillanceEvent["outcome"], note: e.note, createdAt: iso(e.createdAt), createdBy: e.createdBy,
+});
+
 export const toStaff = (s: { id: string; name: string; role: string; active: boolean; pinSetAt: Date }): Staff => ({
   id: s.id, name: s.name, role: s.role as Staff["role"], active: s.active, pinSetAt: s.pinSetAt.toISOString(),
 });
@@ -874,7 +952,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
 
   // All reads must come from ONE snapshot. Otherwise a push committing between
   // two queries could put a later seq in this page and an earlier one in no page.
-  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions] = await db.$transaction(
+  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions, surveillance] = await db.$transaction(
     async (tx) => [
       await tx.facility.findUniqueOrThrow({ where: { id: facilityId }, select: { id: true, name: true, mewsConfig: true } }),
       await listStaff(tx, facilityId),
@@ -893,6 +971,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
       await tx.diagnosis.findMany({ where, ...page }),
       await tx.allergy.findMany({ where, ...page }),
       await tx.prescription.findMany({ where, ...page }),
+      await tx.surveillanceEvent.findMany({ where, ...page }),
     ] as const,
     { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 },
   );
@@ -912,7 +991,8 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     | { seq: bigint; kind: "notes"; v: ClinicalNote }
     | { seq: bigint; kind: "diagnoses"; v: Diagnosis }
     | { seq: bigint; kind: "allergies"; v: Allergy }
-    | { seq: bigint; kind: "prescriptions"; v: Prescription };
+    | { seq: bigint; kind: "prescriptions"; v: Prescription }
+    | { seq: bigint; kind: "surveillance"; v: SurveillanceEvent };
 
   const all: Tagged[] = [
     ...patients.map((r) => ({ seq: r.seq, kind: "patients" as const, v: toPatient(r) })),
@@ -930,10 +1010,11 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     ...diagnoses.map((r) => ({ seq: r.seq, kind: "diagnoses" as const, v: toDiagnosis(r) })),
     ...allergies.map((r) => ({ seq: r.seq, kind: "allergies" as const, v: toAllergy(r) })),
     ...prescriptions.map((r) => ({ seq: r.seq, kind: "prescriptions" as const, v: toPrescription(r) })),
+    ...surveillance.map((r) => ({ seq: r.seq, kind: "surveillance" as const, v: toSurveillance(r) })),
   ].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
 
   const taken = all.slice(0, limit);
-  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [] };
+  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [] };
   for (const t of taken) (changes[t.kind] as unknown[]).push(t.v);
 
   return {

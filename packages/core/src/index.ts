@@ -14,3 +14,4 @@ export * from "./billing";
 export * from "./icd10";
 export * from "./clinical";
 export * from "./prescriptions";
+export * from "./surveillance";

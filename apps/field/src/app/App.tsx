@@ -14,6 +14,7 @@ import { Triage } from "../screens/Triage";
 import { Consult } from "../screens/Consult";
 import { Dispense, Pharmacy } from "../screens/Pharmacy";
 import { PrescriptionPrint } from "../screens/PrescriptionPrint";
+import { CaseView, Protocol, SurveillanceList } from "../screens/Surveillance";
 import { RecordVitals } from "../screens/RecordVitals";
 import { Settings } from "../screens/Settings";
 import { Unlock } from "../screens/Unlock";
@@ -48,6 +49,8 @@ function Unlocked({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: (
   if (a === "visit" && b && c === "consult") return <Consult key={b} visitId={b} />;
   if (a === "visit" && b && c === "prescription") return <PrescriptionPrint key={b} visitId={b} />;
   if (a === "patient" && b && c === "prescription") return <PrescriptionPrint key={b} patientId={b} />;
+  if (a === "visit" && b && c === "protocol") return <Protocol key={b} visitId={b} next={query.get("next")} />;
+  if (a === "surveillance") return b ? <CaseView key={b} caseId={b} /> : <SurveillanceList />;
   if (a === "pharmacy") return b ? <Dispense key={b} patientId={b} /> : <Pharmacy />;
   if (a === "patient" && b === "new") return <PatientForm />;
   if (a === "patient" && b && c === "edit") return <PatientForm id={b} />;
@@ -62,5 +65,6 @@ function Unlocked({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: (
   // Home: the front desk and doctors start at the queue, nurses on the ward.
   if (session.staff.role === "cashier") return <Cashier />;
   if (session.staff.role === "pharmacy") return <Pharmacy />;
+  if (session.staff.role === "focal") return <SurveillanceList />;
   return session.staff.role === "reception" || session.staff.role === "doctor" ? <Queue /> : <Ward />;
 }

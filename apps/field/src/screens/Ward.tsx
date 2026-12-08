@@ -1,3 +1,4 @@
+import { SurveillanceBanner } from "./Surveillance";
 import { LEVEL_RANK, latestByPatient, minutesOverdue, parseScannedCode, type MewsLevel } from "@swen/core";
 import { ScanSheet } from "../app/ScanSheet";
 import { useEffect, useMemo, useState } from "react";
@@ -80,6 +81,7 @@ export function Ward() {
     <>
       <TopBar title={ward || t("patients.allWards")} sub={device?.facility.name} />
       <main className="content">
+        <SurveillanceBanner />
         <div className="toolbar">
           <div className="toolbar">
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("patients.searchPlaceholder")} aria-label={t("common.search")} />

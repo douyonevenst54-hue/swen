@@ -424,6 +424,7 @@ export async function pendingCount(db: SwenDb = localDb()): Promise<number> {
     db.diagnoses.where("dirty").equals(1).count(),
     db.allergies.where("dirty").equals(1).count(),
     db.prescriptions.where("dirty").equals(1).count(),
+    db.surveillance.where("dirty").equals(1).count(),
   ]);
   return counts.reduce((a, b) => a + b, 0);
 }

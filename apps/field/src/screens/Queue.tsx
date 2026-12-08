@@ -1,3 +1,4 @@
+import { SurveillanceBanner } from "./Surveillance";
 import {
   ageInYears,
   compareQueue,
@@ -105,6 +106,7 @@ export function Queue({ checkInId }: { checkInId?: string | null }) {
     <>
       <TopBar title={t("queue.title")} sub={device?.facility.name} />
       <main className="content">
+        <SurveillanceBanner />
         <section className="panel desk">
           <div className="desk-search">
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("search.placeholder")} aria-label={t("common.search")} autoComplete="off" />

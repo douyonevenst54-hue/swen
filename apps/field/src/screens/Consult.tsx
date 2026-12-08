@@ -8,6 +8,9 @@ import type { ObservationRow, VisitRow } from "../lib/db";
 import { getPatient, getVisit, observationsFor, updateVisit, type LocalPatient } from "../lib/repo";
 import { addPrescriptions } from "../lib/prescriptions";
 import { PrescriptionEditor, type RxDraft } from "./Prescribe";
+import { openCases, triggersFromDiagnoses } from "../lib/surveillance";
+import { SignsPicker } from "./Surveillance";
+import { syndromeTrigger, type SyndromeKey } from "@swen/core";
 
 type Draft = DiagnosisInput & { key: string; notifiable?: boolean };
 
@@ -26,6 +29,7 @@ export function Consult({ visitId }: { visitId: string }) {
   const [plan, setPlan] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [rx, setRx] = useState<RxDraft[]>([]);
+  const [signs, setSigns] = useState<SyndromeKey[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,7 +70,7 @@ export function Consult({ visitId }: { visitId: string }) {
     );
 
   const age = ageInYears(patient.birthYear);
-  const nothing = !history.trim() && !exam.trim() && !assessment.trim() && !plan.trim() && drafts.length === 0 && rx.length === 0;
+  const nothing = !history.trim() && !exam.trim() && !assessment.trim() && !plan.trim() && drafts.length === 0 && rx.length === 0 && signs.length === 0;
 
   async function save(finish: boolean) {
     if (nothing || !visit) return setError(t("consult.empty"));
@@ -74,13 +78,20 @@ export function Consult({ visitId }: { visitId: string }) {
     setError(null);
     try {
       await addNote(session, { patientId: visit.patientId, visitId: visit.id, kind: "consultation", history, exam, assessment, plan });
-      await addDiagnoses(session, visit.patientId, visit.id, drafts);
+      const dx = await addDiagnoses(session, visit.patientId, visit.id, drafts);
+      // Notifiable diagnoses and warning signs open surveillance cases, whatever the doctor does next.
+      const newCases = await openCases(session, visit.patientId, visit.id, [
+        ...triggersFromDiagnoses(dx),
+        ...signs.map((k) => ({ trigger: syndromeTrigger(k), label: t(`syn.${k}` as MessageKey) })),
+      ]);
       await addPrescriptions(session, visit.patientId, visit.id, rx);
       if (finish) await updateVisit(session, visit.id, { status: "done" });
       else if (visit.status === "waiting" || visit.status === "triaged") await updateVisit(session, visit.id, { status: "consulting" });
       changed();
       // With prescriptions, show the printable prescription for the patient.
-      go(rx.length ? `/visit/${visit.id}/prescription` : finish ? "/queue" : `/patient/${visit.patientId}`);
+      const next = rx.length ? `/visit/${visit.id}/prescription` : finish ? "/queue" : `/patient/${visit.patientId}`;
+      // New cases first: the isolation and declaration screen, then where the doctor was going.
+      go(newCases.length ? `/visit/${visit.id}/protocol?next=${encodeURIComponent(next)}` : next);
     } finally {
       setBusy(false);
     }
@@ -147,6 +158,8 @@ export function Consult({ visitId }: { visitId: string }) {
           </Field>
 
           <DiagnosisPicker drafts={drafts} setDrafts={setDrafts} locale={locale} saved={existing.active} onRemoveSaved={async (id) => (await removeDiagnosis(session, id), changed())} />
+
+          <SignsPicker signs={signs} setSigns={setSigns} />
 
           <PrescriptionEditor drafts={rx} setDrafts={setRx} allergies={allergies} />
 
