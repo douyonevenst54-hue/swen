@@ -1,5 +1,6 @@
 import { SurveillanceBanner } from "./Surveillance";
 import { LabTags, useLabSummary } from "./Lab";
+import { AppointmentsToday } from "./Inpatient";
 import {
   ageInYears,
   compareQueue,
@@ -167,6 +168,7 @@ export function Queue({ checkInId }: { checkInId?: string | null }) {
           )}
         </section>
 
+        <AppointmentsToday />
         {visits.length === 0 ? (
           <Empty action={<button className="btn btn-primary" onClick={() => go(registerHref)}>{t("search.register")}</button>}>{t("queue.empty")}</Empty>
         ) : (

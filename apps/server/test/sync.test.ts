@@ -665,3 +665,37 @@ suite("lab", () => {
     expect(pulled.changes.labResults?.map((r) => r.flag).sort()).toEqual(["critical_low", "low"]);
   });
 });
+
+suite("inpatient", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+  const t = (ms = 0) => new Date(Date.now() + ms).toISOString();
+
+  it("doctors admit and discharge, nurses move beds and chart doses", async () => {
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    const adm = { id: randomUUID(), patientId: p.id, ward: "Medsin", bed: "3", reason: "Malarya grav", status: "admitted" as const, admittedAt: t(), admittedBy: doctor.id, updatedAt: t(), updatedBy: doctor.id };
+    const byNurse = { ...adm, id: randomUUID(), admittedBy: nurse.id, updatedBy: nurse.id };
+    const rx = { id: randomUUID(), patientId: p.id, itemId: null, drug: "Atesunat IV", dose: "2.4 mg/kg", route: "iv" as const, frequency: "bid" as const, durationDays: 3, quantity: 0, createdAt: t(), createdBy: doctor.id, updatedAt: t(), updatedBy: doctor.id };
+    const dose = { id: randomUUID(), prescriptionId: rx.id, patientId: p.id, scheduledFor: t(), status: "given" as const, createdAt: t(), createdBy: nurse.id };
+    const orphanDose = { ...dose, id: randomUUID(), prescriptionId: randomUUID() };
+    const res = await pushChanges(db, ctx, { patients: [p], admissions: [adm, byNurse], prescriptions: [rx], medAdmins: [dose, orphanDose] });
+    expect(new Map(res.rejected.map((r) => [r.id, r.reason]))).toEqual(new Map([[byNurse.id, "not_allowed"], [orphanDose.id, "unknown_observation"]]));
+
+    // A nurse moves the bed, but cannot discharge.
+    const moved = { ...adm, bed: "7", updatedAt: t(1000), updatedBy: nurse.id };
+    expect((await pushChanges(db, ctx, { admissions: [moved] })).rejected).toEqual([]);
+    const nurseDischarge = { ...moved, status: "discharged" as const, dischargedAt: t(2000), dischargedBy: nurse.id, updatedAt: t(2000), updatedBy: nurse.id };
+    expect((await pushChanges(db, ctx, { admissions: [nurseDischarge] })).rejected[0]?.reason).toBe("not_allowed");
+    const referred = { ...moved, status: "referred" as const, referTo: "HUEH", referUrgency: "urgent" as const, dischargedAt: t(3000), dischargedBy: doctor.id, updatedAt: t(3000), updatedBy: doctor.id };
+    expect((await pushChanges(db, ctx, { admissions: [referred] })).rejected).toEqual([]);
+    expect(await db.admission.findUniqueOrThrow({ where: { id: adm.id } })).toMatchObject({ status: "referred", bed: "7", referTo: "HUEH" });
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.admissions?.[0]?.status).toBe("referred");
+    expect(pulled.changes.medAdmins?.map((m) => m.status)).toEqual(["given"]);
+  });
+});

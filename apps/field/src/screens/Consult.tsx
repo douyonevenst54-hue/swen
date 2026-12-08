@@ -12,6 +12,7 @@ import { openCases, triggersFromDiagnoses } from "../lib/surveillance";
 import { SignsPicker } from "./Surveillance";
 import { LabOrderPicker, VisitResults } from "./Lab";
 import { orderTests, type OrderInput } from "../lib/lab";
+import { ADMIT_ROLES } from "../lib/inpatient";
 import { syndromeTrigger, type SyndromeKey } from "@swen/core";
 
 type Draft = DiagnosisInput & { key: string; notifiable?: boolean };
@@ -75,7 +76,7 @@ export function Consult({ visitId }: { visitId: string }) {
   const age = ageInYears(patient.birthYear);
   const nothing = !history.trim() && !exam.trim() && !assessment.trim() && !plan.trim() && drafts.length === 0 && rx.length === 0 && signs.length === 0 && tests.length === 0;
 
-  async function save(finish: boolean) {
+  async function save(finish: boolean, admit = false) {
     if (nothing || !visit) return setError(t("consult.empty"));
     setBusy(true);
     setError(null);
@@ -93,7 +94,8 @@ export function Consult({ visitId }: { visitId: string }) {
       else if (visit.status === "waiting" || visit.status === "triaged") await updateVisit(session, visit.id, { status: "consulting" });
       changed();
       // With prescriptions, show the printable prescription for the patient.
-      const next = rx.length ? `/visit/${visit.id}/prescription` : finish ? "/queue" : `/patient/${visit.patientId}`;
+      // Admitting: the prescriptions go on the ward's medication chart instead of a printed prescription.
+      const next = admit ? `/patient/${visit.patientId}/admit?visit=${visit.id}` : rx.length ? `/visit/${visit.id}/prescription` : finish ? "/queue" : `/patient/${visit.patientId}`;
       // New cases first: the isolation and declaration screen, then where the doctor was going.
       go(newCases.length ? `/visit/${visit.id}/protocol?next=${encodeURIComponent(next)}` : next);
     } finally {
@@ -177,6 +179,11 @@ export function Consult({ visitId }: { visitId: string }) {
           <button type="button" className="btn btn-primary btn-lg" disabled={busy} onClick={() => void save(true)}>
             {t("consult.saveFinish")}
           </button>
+          {ADMIT_ROLES.has(session.staff.role) && (
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void save(true, true)}>
+              {t("consult.saveAdmit")}
+            </button>
+          )}
           <button className="btn btn-quiet" disabled={busy}>
             {t("consult.save")}
           </button>

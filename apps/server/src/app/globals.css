@@ -206,3 +206,5 @@ td .inline-form { margin: 2px 0; }
 td .inline-form input { width: 12rem; text-align: left; }
 .danger { color: #b42318; font-weight: 600; }
 .warn { color: #a15c00; font-weight: 600; }
+.pre { white-space: pre-wrap; }
+.block { display: block; }

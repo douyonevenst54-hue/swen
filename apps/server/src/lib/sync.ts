@@ -32,6 +32,8 @@ import {
   type Prescription,
   type SurveillanceEvent,
   type LabOrder,
+  type Admission,
+  type MedAdministration,
   type LabResult,
   labFlag,
   labTest,
@@ -839,6 +841,87 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
       }
     }
 
+    // ---- Admissions (last-write-wins) and medication chart (append-only) -----
+    if (body.admissions.length || body.medAdmins.length) {
+      const pids = [...new Set([...body.admissions, ...body.medAdmins].map((r) => r.patientId))];
+      const patientsHere = new Set((await tx.patient.findMany({ where: { facilityId: ctx.facilityId, id: { in: pids } }, select: { id: true } })).map((p) => p.id));
+      const DOCTOR = new Set(["doctor", "supervisor"]);
+      const WARD = new Set(["doctor", "supervisor", "nurse"]);
+      const existing = new Map((await tx.admission.findMany({ where: { id: { in: body.admissions.map((a) => a.id) } }, select: { id: true, facilityId: true, patientId: true, status: true, updatedAt: true } })).map((a) => [a.id, a]));
+      for (const a of body.admissions) {
+        const ex = existing.get(a.id);
+        if (ex && (ex.facilityId !== ctx.facilityId || ex.patientId !== a.patientId)) {
+          reject(rejected, a.id, "other_facility");
+          continue;
+        }
+        if (!patientsHere.has(a.patientId)) {
+          reject(rejected, a.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(a.admittedBy) || !staffIds.has(a.updatedBy)) {
+          reject(rejected, a.id, "unknown_staff");
+          continue;
+        }
+        const by = staffRole.get(a.updatedBy) ?? "";
+        // Doctors admit and discharge; nurses may move a patient to another bed or record a counter-referral.
+        const statusChange = ex ? ex.status !== a.status : a.status !== "admitted";
+        if (!WARD.has(by) || (!ex && !DOCTOR.has(staffRole.get(a.admittedBy) ?? "")) || (statusChange && !DOCTOR.has(by))) {
+          reject(rejected, a.id, "not_allowed");
+          continue;
+        }
+        const data = {
+          visitId: a.visitId ?? null, ward: a.ward.trim(), bed: a.bed?.trim() || null, reason: a.reason.trim(), attendingId: a.attendingId ?? null, status: a.status,
+          condition: a.condition ?? null, dischargeDiagnosis: a.dischargeDiagnosis?.trim() || null, summary: a.summary?.trim() || null,
+          dischargeMeds: a.dischargeMeds?.trim() || null, instructions: a.instructions?.trim() || null, followUpAt: dn(a.followUpAt),
+          followUpNote: a.followUpNote?.trim() || null, followUpVisitId: a.followUpVisitId ?? null, dischargedAt: dn(a.dischargedAt), dischargedBy: a.dischargedBy ?? null,
+          referTo: a.referTo?.trim() || null, referReason: a.referReason?.trim() || null, referUrgency: a.referUrgency ?? null,
+          counterReferral: a.counterReferral?.trim() || null, counterReferralAt: dn(a.counterReferralAt),
+          updatedAt: clampFuture(a.updatedAt, now), updatedBy: a.updatedBy, deviceId: ctx.deviceId,
+        };
+        if (!ex) await tx.admission.create({ data: { id: a.id, facilityId: ctx.facilityId, patientId: a.patientId, admittedAt: d(a.admittedAt), admittedBy: a.admittedBy, ...data } });
+        else if (incomingWins(ex.updatedAt, data.updatedAt)) await tx.admission.update({ where: { id: a.id }, data });
+        else await tx.admission.update({ where: { id: a.id }, data: { updatedAt: ex.updatedAt } }); // re-send newer copy
+        accepted.push(a.id);
+      }
+
+      const known = new Set((await tx.medAdministration.findMany({ where: { id: { in: body.medAdmins.map((m) => m.id) } }, select: { id: true } })).map((m) => m.id));
+      const rxPatient = new Map(
+        (await tx.prescription.findMany({ where: { facilityId: ctx.facilityId, id: { in: [...new Set(body.medAdmins.map((m) => m.prescriptionId))] } }, select: { id: true, patientId: true } })).map((r) => [r.id, r.patientId]),
+      );
+      for (const m of body.medAdmins) {
+        if (known.has(m.id)) {
+          accepted.push(m.id);
+          continue;
+        }
+        if (!patientsHere.has(m.patientId)) {
+          reject(rejected, m.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(m.createdBy)) {
+          reject(rejected, m.id, "unknown_staff");
+          continue;
+        }
+        if (!WARD.has(staffRole.get(m.createdBy) ?? "")) {
+          reject(rejected, m.id, "not_allowed");
+          continue;
+        }
+        const owner = rxPatient.get(m.prescriptionId);
+        if (owner === undefined) {
+          reject(rejected, m.id, "unknown_observation"); // its prescription has not arrived yet
+          continue;
+        }
+        if (owner !== m.patientId) {
+          reject(rejected, m.id, "invalid");
+          continue;
+        }
+        await tx.medAdministration.create({
+          data: { id: m.id, facilityId: ctx.facilityId, prescriptionId: m.prescriptionId, patientId: m.patientId, scheduledFor: dn(m.scheduledFor), status: m.status, note: m.note?.trim() || null, createdAt: clampFuture(m.createdAt, now), createdBy: m.createdBy, deviceId: ctx.deviceId },
+        });
+        known.add(m.id);
+        accepted.push(m.id);
+      }
+    }
+
     // ---- Cash closings (append-only) -----------------------------------------
     if (body.closings.length) {
       const known = new Set((await tx.cashClosing.findMany({ where: { id: { in: body.closings.map((c) => c.id) } }, select: { id: true } })).map((c) => c.id));
@@ -1054,6 +1137,23 @@ export const toLabResult = (r: {
   supersedesId: r.supersedesId, createdAt: iso(r.createdAt), createdBy: r.createdBy,
 });
 
+export const toAdmission = (a: {
+  id: string; patientId: string; visitId: string | null; ward: string; bed: string | null; reason: string; attendingId: string | null; status: string;
+  admittedAt: Date; admittedBy: string; condition: string | null; dischargeDiagnosis: string | null; summary: string | null; dischargeMeds: string | null;
+  instructions: string | null; followUpAt: Date | null; followUpNote: string | null; followUpVisitId: string | null; dischargedAt: Date | null; dischargedBy: string | null;
+  referTo: string | null; referReason: string | null; referUrgency: string | null; counterReferral: string | null; counterReferralAt: Date | null; updatedAt: Date; updatedBy: string;
+}): Admission => ({
+  id: a.id, patientId: a.patientId, visitId: a.visitId, ward: a.ward, bed: a.bed, reason: a.reason, attendingId: a.attendingId, status: a.status as Admission["status"],
+  admittedAt: iso(a.admittedAt), admittedBy: a.admittedBy, condition: a.condition as Admission["condition"], dischargeDiagnosis: a.dischargeDiagnosis, summary: a.summary,
+  dischargeMeds: a.dischargeMeds, instructions: a.instructions, followUpAt: isoN(a.followUpAt), followUpNote: a.followUpNote, followUpVisitId: a.followUpVisitId,
+  dischargedAt: isoN(a.dischargedAt), dischargedBy: a.dischargedBy, referTo: a.referTo, referReason: a.referReason, referUrgency: a.referUrgency as Admission["referUrgency"],
+  counterReferral: a.counterReferral, counterReferralAt: isoN(a.counterReferralAt), updatedAt: iso(a.updatedAt), updatedBy: a.updatedBy,
+});
+
+export const toMedAdmin = (m: { id: string; prescriptionId: string; patientId: string; scheduledFor: Date | null; status: string; note: string | null; createdAt: Date; createdBy: string }): MedAdministration => ({
+  id: m.id, prescriptionId: m.prescriptionId, patientId: m.patientId, scheduledFor: isoN(m.scheduledFor), status: m.status as MedAdministration["status"], note: m.note, createdAt: iso(m.createdAt), createdBy: m.createdBy,
+});
+
 export const toStaff = (s: { id: string; name: string; role: string; active: boolean; pinSetAt: Date }): Staff => ({
   id: s.id, name: s.name, role: s.role as Staff["role"], active: s.active, pinSetAt: s.pinSetAt.toISOString(),
 });
@@ -1072,7 +1172,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
 
   // All reads must come from ONE snapshot. Otherwise a push committing between
   // two queries could put a later seq in this page and an earlier one in no page.
-  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions, surveillance, labOrders, labResults] = await db.$transaction(
+  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions, surveillance, labOrders, labResults, admissions, medAdmins] = await db.$transaction(
     async (tx) => [
       await tx.facility.findUniqueOrThrow({ where: { id: facilityId }, select: { id: true, name: true, mewsConfig: true } }),
       await listStaff(tx, facilityId),
@@ -1094,6 +1194,8 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
       await tx.surveillanceEvent.findMany({ where, ...page }),
       await tx.labOrder.findMany({ where, ...page }),
       await tx.labResult.findMany({ where, ...page }),
+      await tx.admission.findMany({ where, ...page }),
+      await tx.medAdministration.findMany({ where, ...page }),
     ] as const,
     { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 },
   );
@@ -1116,7 +1218,9 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     | { seq: bigint; kind: "prescriptions"; v: Prescription }
     | { seq: bigint; kind: "surveillance"; v: SurveillanceEvent }
     | { seq: bigint; kind: "labOrders"; v: LabOrder }
-    | { seq: bigint; kind: "labResults"; v: LabResult };
+    | { seq: bigint; kind: "labResults"; v: LabResult }
+    | { seq: bigint; kind: "admissions"; v: Admission }
+    | { seq: bigint; kind: "medAdmins"; v: MedAdministration };
 
   const all: Tagged[] = [
     ...patients.map((r) => ({ seq: r.seq, kind: "patients" as const, v: toPatient(r) })),
@@ -1137,10 +1241,12 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     ...surveillance.map((r) => ({ seq: r.seq, kind: "surveillance" as const, v: toSurveillance(r) })),
     ...labOrders.map((r) => ({ seq: r.seq, kind: "labOrders" as const, v: toLabOrder(r) })),
     ...labResults.map((r) => ({ seq: r.seq, kind: "labResults" as const, v: toLabResult(r) })),
+    ...admissions.map((r) => ({ seq: r.seq, kind: "admissions" as const, v: toAdmission(r) })),
+    ...medAdmins.map((r) => ({ seq: r.seq, kind: "medAdmins" as const, v: toMedAdmin(r) })),
   ].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
 
   const taken = all.slice(0, limit);
-  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [] };
+  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [] };
   for (const t of taken) (changes[t.kind] as unknown[]).push(t.v);
 
   return {

@@ -11,9 +11,10 @@ import { AllergyPanel, PreviousConsultations } from "./Consult";
 import { PatientMedicines } from "./PatientMedicines";
 import { PatientCases } from "./Surveillance";
 import { PatientLab } from "./Lab";
+import { PastStays, StayLink } from "./Inpatient";
 import type { Allergy, Diagnosis } from "@swen/core";
 import { formatHtg } from "@swen/core";
-import { escalationsFor, getPatient, listEquipment, observationsFor, openVisitFor, scoreFor, setDischarged, type LocalPatient } from "../lib/repo";
+import { escalationsFor, getPatient, listEquipment, observationsFor, openVisitFor, scoreFor, type LocalPatient } from "../lib/repo";
 
 const v = (n: number | null | undefined, digits = 0) => (n == null ? "—" : n.toFixed(digits));
 
@@ -146,15 +147,7 @@ export function PatientView({ id }: { id: string }) {
           <button className="btn btn-primary btn-lg" onClick={() => go(`/patient/${id}/vitals`)}>
             {t("vitals.record")}
           </button>
-          <button
-            className="btn btn-quiet"
-            onClick={async () => {
-              await setDischarged(session, id, !patient.dischargedAt);
-              changed();
-            }}
-          >
-            {patient.dischargedAt ? t("patients.readmit") : t("patients.discharge")}
-          </button>
+          <StayLink patient={patient} />
         </div>
 
         {effective.length >= 2 && (
@@ -172,6 +165,7 @@ export function PatientView({ id }: { id: string }) {
         )}
 
         <PatientLab patientId={patient.id} />
+        <PastStays patientId={patient.id} />
         {clinical && <PatientCases patientId={patient.id} />}
         {clinical && <PatientMedicines patientId={patient.id} />}
         {clinical && <PreviousConsultations patientId={patient.id} fmtTime={fmtTime} />}

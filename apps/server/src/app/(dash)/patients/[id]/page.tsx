@@ -17,7 +17,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
 
   const patient = await db().patient.findFirst({ where: { id, facilityId: facility.id } });
   if (!patient) notFound();
-  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements, labOrders, labResults] = await Promise.all([
+  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements, labOrders, labResults, stays] = await Promise.all([
     db().observation.findMany({ where: { patientId: id }, orderBy: { recordedAt: "desc" }, take: 200 }),
     db().escalation.findMany({ where: { patientId: id }, orderBy: { at: "desc" } }),
     staffNames(db(), facility.id),
@@ -30,6 +30,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
     db().stockMovement.findMany({ where: { patientId: id, facilityId: facility.id, prescriptionId: { not: null } }, select: { type: true, quantity: true, prescriptionId: true } }),
     db().labOrder.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { createdAt: "desc" }, take: 100 }),
     db().labResult.findMany({ where: { patientId: id, facilityId: facility.id } }),
+    db().admission.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { admittedAt: "desc" } }),
   ]);
   const labLatest = latestResults(labResults.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })));
   const labShow = (code: string, value: string, unit: string | null) => {
@@ -119,6 +120,59 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
                     <td>{v.chiefComplaint ?? "—"}</td>
                     <td>{v.triageColor ? <span className={`tri tri-${v.triageColor}`}>{t(`triage.short.${v.triageColor}` as MessageKey)}</span> : "—"}</td>
                     <td>{t(`visit.status.${v.status}` as MessageKey)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title={t("dash.beds.stays")}>
+        {stays.length === 0 ? (
+          <p className="muted">{t("common.none")}</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("stay.admitted")}</th>
+                  <th>{t("stay.reason")}</th>
+                  <th>{t("stay.outcome")}</th>
+                  <th>{t("stay.summary")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stays.map((a) => (
+                  <tr key={a.id}>
+                    <td>
+                      {fmtDateTime(a.admittedAt)}
+                      <br />
+                      <small className="muted">
+                        {a.ward}
+                        {a.bed ? ` · ${a.bed}` : ""}
+                      </small>
+                    </td>
+                    <td>{a.reason}</td>
+                    <td>
+                      {t(`stay.status.${a.status}` as MessageKey)}
+                      {a.dischargedAt && <small className="muted block">{fmtDateTime(a.dischargedAt)}</small>}
+                      {a.referTo && <small className="block">→ {a.referTo}</small>}
+                      {a.followUpAt && (
+                        <small className="block">
+                          {t("stay.followUp")}: {fmtDateTime(a.followUpAt)}
+                        </small>
+                      )}
+                    </td>
+                    <td>
+                      {a.dischargeDiagnosis && <strong className="block">{a.dischargeDiagnosis}</strong>}
+                      {a.summary && <small className="pre">{a.summary}</small>}
+                      {a.counterReferral && (
+                        <small className="block">
+                          <strong>{t("refer.counterTitle")}:</strong> {a.counterReferral}
+                        </small>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
