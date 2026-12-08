@@ -208,3 +208,7 @@ td .inline-form input { width: 12rem; text-align: left; }
 .warn { color: #a15c00; font-weight: 600; }
 .pre { white-space: pre-wrap; }
 .block { display: block; }
+
+/* Monthly report: heading shown only on paper; alert bars stay off the printout */
+.print-head { display: none; }
+@media print { .print-head { display: block; margin-bottom: 12px; font-size: 1.1rem; } .surv-alert { display: none; } }

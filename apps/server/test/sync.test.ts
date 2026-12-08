@@ -746,3 +746,30 @@ suite("death and legal", () => {
     expect(pulled.changes.legalEvents?.map((e) => e.kind).sort()).toEqual(["authority_clearance", "body_released", "family_notified", "restraint_check"]);
   });
 });
+
+suite("monthly report and FHIR from the database", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+
+  it("builds the month from synced records", async () => {
+    const { loadMonthReport, monthBounds } = await import("../src/lib/mspp");
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const b = monthBounds("2026-11")!;
+    const at = new Date(b.from.getTime() + 3 * 86_400_000).toISOString();
+    const p = { ...patient(nurse.id, { ward: "", sex: "F" }), birthYear: 2024, createdAt: at, updatedAt: at };
+    const visit = { id: randomUUID(), patientId: p.id, kind: "outpatient" as const, service: "Konsiltasyon", status: "done" as const, arrivedAt: at, endedAt: at, createdAt: at, createdBy: nurse.id, updatedAt: at, updatedBy: nurse.id };
+    const dx = { id: randomUUID(), patientId: p.id, visitId: visit.id, code: "B54", label: "Malarya", primary: true, certainty: "confirmed" as const, chronic: false, removed: false, createdAt: at, createdBy: doctor.id };
+    const res = await pushChanges(db, ctx, { patients: [p], visits: [visit], diagnoses: [dx] });
+    expect(res.rejected).toEqual([]);
+    const r = await loadMonthReport(db, facility.id, "2026-11");
+    expect(r?.consultations.total).toBe(1);
+    expect(r?.consultations.grid["1to4"].F).toBe(1);
+    expect(r?.topDiagnoses[0]).toMatchObject({ code: "B54", count: 1, notifiable: true });
+    expect(await loadMonthReport(db, facility.id, "2026-13")).toBeNull();
+    expect((await loadMonthReport(db, facility.id, "2026-10"))?.consultations.total).toBe(0);
+  });
+});

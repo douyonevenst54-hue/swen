@@ -64,6 +64,7 @@ model Facility {
   deaths          Death[]
   legalCases      LegalCase[]
   legalEvents     LegalEvent[]
+  exportLogs      ExportLog[]
 }
 
 model Device {
@@ -817,4 +818,20 @@ model LegalEvent {
   @@index([facilityId, seq])
   @@index([caseId])
   @@index([patientId])
+}
+
+/// Every export of patient data from the dashboard (who can see it later: the admin page).
+model ExportLog {
+  id         String   @id @db.Uuid
+  facilityId String   @db.Uuid
+  at         DateTime @default(now())
+  kind       String
+  scope      String?
+  rows       Int?
+  ip         String?
+  userAgent  String?
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, at])
 }

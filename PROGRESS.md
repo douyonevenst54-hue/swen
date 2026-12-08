@@ -166,3 +166,18 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **Verification.** core (body path, clearance, unclaimed and family alerts, evidence chain, overdue restraint checks, certificate number), server sync test (roles, release before clearance / without a name / twice refused, orphan steps wait), tablet tests (death ends the stay; body held then released once; restricted case; overdue restraint check), full UI flow twice against a running server (doctor opens a medico-legal case for a gunshot wound with an injury on the body map, collects a bullet and hands it to an officer; custody with restraint and a check; reception sees only the restricted notice; doctor confirms a homicide death, family told, mortuary, release blocked until the judge's clearance, then released; certificate checked), dashboard page checked in a browser.
 
 **Migration:** `20261209000000_death_legal` (three new tables).
+
+## 2026-12-08 — MSPP monthly report, FHIR export, export audit log (roadmap item 8, partly)
+
+**What changed.**
+- **Rapò MSPP** page on the dashboard (pick a month; print; CSV download), counts only, no names: consultations by age group (<1, 1–4, 5–14, 15–49, 50+, unknown) and sex; new patients; top 10 diagnoses counted once per patient (removed or replaced diagnoses left out) with the notifiable ones marked; notifiable diseases and warning signs by age group (cases ruled out counted apart); hospitalisation (admissions, discharges home / referred / left / died, bed-days inside the month, average stay); deaths (within 48 h of admission, after 48 h, not admitted; by manner; top underlying causes); lab tests with a result in the month and positivity for yes/no tests; referrals out by destination.
+- **FHIR R4 export** (JSON Bundle): from a patient's dashboard page, "Download record (FHIR)" gives Patient, Encounters, Conditions (ICD-10), AllergyIntolerance, vital signs (LOINC-coded Observations), lab results (with interpretation flags) and MedicationRequests — only what is still valid (removed/replaced/corrected entries left out). From the Admin page, "Export patients for the client registry" gives every Patient as a transaction bundle (PUT by id) ready for OpenCR or another FHIR server. Identifiers: the facility patient number, MRN, national ID (CIN/NIF) when present, and Swen's own id; year-only birth dates are kept as years; deaths as deceasedDateTime.
+- **Export audit log** (production-readiness item): every export — the existing vital-signs CSV, the MSPP CSV, FHIR per patient, FHIR all patients — is recorded with time, kind, scope, row count, IP and browser, and listed on the Admin page.
+
+**Checked.** Without the admin login every export redirects to the login page.
+
+**Waiting for Jhon.** (1) The official MSPP monthly form (SISNU / DHIS2 data elements) so the report can match it line by line, or be sent to DHIS2 directly. (2) For OpenCR: the national registry's address and credentials, and which identifier system to use for the patient number. (3) Insurance (unchanged): insurers, claim forms, price lists.
+
+**Verification.** core tests for the report (age groups, once-per-person diagnoses, removals, cases ruled out, bed-days across the month boundary, deaths within 48 h, lab positivity with corrections, referrals) and FHIR builders (identifiers, LOINC, ICD-10, interpretations, transaction bundle); server test building a month from synced records; in a browser against the local server: report page, CSV, FHIR per patient and for all patients, export log on the Admin page; full UI flow still passes.
+
+**Migration:** `20261209010000_export_log` (one new table).
