@@ -613,6 +613,117 @@ suite("field app UI flow (Kreyòl)", () => {
     await screen.findByText("Kont-referans resevwa", {}, { timeout: 5000 });
     expect(screen.queryByRole("link", { name: /Dosye entènman/ })).toBeNull();
 
+    // ---- Medico-legal case and custody for the ward patient (Rose) ------------------------------
+    act(() => {
+      window.location.hash = `#/patient/${patientId}`;
+    });
+    await screen.findByRole("heading", { name: "Rose Toussaint" }, { timeout: 5000 });
+    fireEvent.click(await screen.findByRole("button", { name: "Ka medikolegal" }, { timeout: 5000 }));
+    await screen.findByRole("heading", { name: "Ka medikolegal" }, { timeout: 5000 });
+    fireEvent.change(screen.getAllByLabelText("Kalite", { selector: "select" })[0]!, { target: { value: "gunshot" } });
+    typeInto(screen.getByLabelText(/^Sa k pase/), "Li di yon bal frape l nan janm goch li Delmas 33, 8è diswa");
+    typeInto(screen.getByLabelText(/^Jou enkapasite total/), "21");
+    fireEvent.click(screen.getAllByRole("button", { name: "Anrejistre" })[0]!);
+    await waitFor(() => expect((screen.getByLabelText(/^Jou enkapasite total/) as HTMLInputElement).value).toBe("21"));
+    fireEvent.change(screen.getByLabelText("Ki kote"), { target: { value: "left_leg" } });
+    fireEvent.change(screen.getAllByLabelText("Kalite", { selector: "select" })[1]!, { target: { value: "gunshot_entry" } });
+    typeInto(screen.getByLabelText("Gwosè (cm)"), "1");
+    fireEvent.click(screen.getByRole("button", { name: "Ajoute blesi a" }));
+    await screen.findByText(/Janm goch — Kote bal antre · 1 cm/, {}, { timeout: 5000 });
+    expect(document.querySelectorAll(".body-map circle[fill]").length).toBe(1);
+    const collect = screen.getByText("Prèv ranmase", { selector: "summary" }).closest("details")!;
+    fireEvent.click(within(collect).getByText("Prèv ranmase"));
+    typeInto(within(collect).getByLabelText("Objè"), "Bal");
+    typeInto(within(collect).getByLabelText("Nimewo sele"), "S-001");
+    fireEvent.click(within(collect).getByRole("button", { name: "Anrejistre" }));
+    await screen.findByText("Nan lopital la", {}, { timeout: 5000 });
+    const hand = screen.getByText("Prèv remèt", { selector: "summary" }).closest("details")!;
+    fireEvent.click(within(hand).getByText("Prèv remèt"));
+    typeInto(within(hand).getByLabelText("Objè"), "Bal");
+    typeInto(within(hand).getByLabelText("Non"), "Ofisye Pòl");
+    typeInto(within(hand).getByLabelText(/Nimewo idantite/), "PNH-55");
+    fireEvent.click(within(hand).getByRole("button", { name: "Anrejistre" }));
+    await screen.findByText("Nan men Ofisye Pòl", {}, { timeout: 5000 });
+
+    act(() => {
+      window.location.hash = `#/patient/${patientId}`;
+    });
+    await screen.findByText(/MEDIKOLEGAL · dosye restriksyon/, {}, { timeout: 5000 });
+    fireEvent.click(screen.getByRole("button", { name: "Pasyan anba gad" }));
+    await screen.findByRole("heading", { name: "Pasyan anba gad" }, { timeout: 5000 });
+    typeInto(screen.getByLabelText("Otorite"), "PNH Delmas");
+    typeInto(screen.getAllByLabelText("Ajan eskòt")[0]!, "Ajan Jozef");
+    fireEvent.click(screen.getByLabelText("Mare"));
+    expect(screen.getByText(/omwen chak 2 è/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Anrejistre" })[0]!);
+    await screen.findByRole("button", { name: "Anrejistre chèk la" }, { timeout: 5000 });
+    fireEvent.click(screen.getByRole("button", { name: "Anrejistre chèk la" }));
+    await screen.findByText(/Dènye chèk:/, {}, { timeout: 5000 });
+
+    // Reception sees that a restricted file exists, nothing more.
+    await switchTo(/Resepsyon Demo/, "444444");
+    act(() => {
+      window.location.hash = `#/patient/${patientId}`;
+    });
+    await screen.findByText(/detay klinik yo kache pou wòl ou/, {}, { timeout: 5000 });
+    expect(screen.queryByText(/Kout bal|Kote bal antre/)).toBeNull();
+    expect((await screen.findByText(/ANBA GAD · PNH Delmas/, {}, { timeout: 5000 })).closest("a")!.getAttribute("href")).toBeNull();
+
+    // ---- Death: not natural, so the body is held until the authorities clear it -----------------
+    await switchTo(/Doktè Demo/, "222222");
+    act(() => {
+      window.location.hash = `#/patient/${patientId}`;
+    });
+    await screen.findByRole("heading", { name: "Rose Toussaint" }, { timeout: 5000 });
+    fireEvent.click(await screen.findByRole("link", { name: "Deklare desè" }, { timeout: 5000 }));
+    typeInto(await screen.findByLabelText("(a) Kòz dirèk"), "Choc emorajik");
+    typeInto(screen.getByLabelText("(c) Kòz premye"), "Blese bal");
+    fireEvent.change(screen.getByLabelText("Kijan desè a rive"), { target: { value: "homicide" } });
+    expect(screen.getByText(/kò a ap rete jiskaske otorite yo bay otorizasyon/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Konfime desè a" }));
+    await screen.findAllByText(/Kò a kenbe/, {}, { timeout: 5000 });
+    const stepOpen = (title: string) => {
+      const d = screen.getByText(title, { selector: "summary" }).closest("details")!;
+      fireEvent.click(within(d).getByText(title));
+      return d as HTMLElement;
+    };
+    let st = stepOpen("Fanmi avèti");
+    typeInto(within(st).getByLabelText("Non"), "Mari Toussaint");
+    typeInto(within(st).getByLabelText("Relasyon ak moun ki mouri a"), "Sè");
+    fireEvent.click(within(st).getByRole("button", { name: "Anrejistre" }));
+    await waitFor(() => expect(screen.queryByText("Fanmi avèti", { selector: "summary" })).toBeNull(), { timeout: 5000 });
+    st = stepOpen("Kò a ale nan mòg");
+    typeInto(within(st).getByLabelText(/Kote nan mòg la/), "Tiwa 2");
+    fireEvent.click(within(st).getByRole("button", { name: "Anrejistre" }));
+    await screen.findByText(/Nan mòg la · Tiwa 2/, {}, { timeout: 5000 });
+    st = stepOpen("Kò a remèt");
+    expect((within(st).getByRole("button", { name: "Remèt kò a" }) as HTMLButtonElement).disabled).toBe(true);
+    st = stepOpen("Otorizasyon otorite");
+    typeInto(within(st).getByLabelText("Otorite"), "Juj de pè Delmas");
+    typeInto(within(st).getByLabelText(/Referans/), "PV-88");
+    fireEvent.click(within(st).getByRole("button", { name: "Anrejistre" }));
+    await waitFor(() => expect(screen.queryByText(/Kò a kenbe/)).toBeNull(), { timeout: 5000 });
+    st = screen.getByText("Kò a remèt", { selector: "summary" }).closest("details")! as HTMLElement;
+    typeInto(within(st).getByLabelText("Non"), "Mari Toussaint");
+    typeInto(within(st).getByLabelText("Relasyon ak moun ki mouri a"), "Sè");
+    typeInto(within(st).getByLabelText(/Nimewo idantite/), "CIN 001-222");
+    fireEvent.click(within(st).getByRole("button", { name: "Remèt kò a" }));
+    await screen.findByText(/^Remèt · Tiwa 2$/, {}, { timeout: 5000 });
+    expect([...document.querySelectorAll(".timeline li strong")].map((x) => x.textContent)).toEqual(["Fanmi avèti", "Kò a ale nan mòg", "Otorizasyon otorite", "Kò a remèt"]);
+    fireEvent.click(screen.getByRole("link", { name: "Sètifika desè" }));
+    const cert = await waitFor(() => {
+      const el = document.querySelector(".stay-print");
+      if (!el?.textContent?.includes("Choc emorajik")) throw new Error("certificate not ready");
+      return el as HTMLElement;
+    });
+    expect(cert.textContent).toMatch(/SÈTIFIKA MEDIKAL DESÈ/);
+    expect(cert.textContent).toMatch(/N° DC-\d{4}-[0-9A-F]{6}/);
+    expect(cert.textContent).toMatch(/Asasina/);
+    act(() => {
+      window.location.hash = `#/patient/${patientId}`;
+    });
+    await screen.findByText(/^MOURI · /, {}, { timeout: 5000 });
+
     // Everything reaches the server.
     act(() => {
       window.location.hash = "#/settings";

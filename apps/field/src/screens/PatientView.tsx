@@ -12,6 +12,8 @@ import { PatientMedicines } from "./PatientMedicines";
 import { PatientCases } from "./Surveillance";
 import { PatientLab } from "./Lab";
 import { PastStays, StayLink } from "./Inpatient";
+import { LegalPanel } from "./Legal";
+import { isRestricted, LEGAL_ROLES } from "../lib/legal";
 import type { Allergy, Diagnosis } from "@swen/core";
 import { formatHtg } from "@swen/core";
 import { escalationsFor, getPatient, listEquipment, observationsFor, openVisitFor, scoreFor, type LocalPatient } from "../lib/repo";
@@ -27,7 +29,11 @@ export function PatientView({ id }: { id: string }) {
   const [equipment, setEquipment] = useState<Map<string, { code: string }>>(new Map());
   const [visit, setVisit] = useState<VisitRow | undefined>(undefined);
   const money = canHandleMoney(session.staff.role);
-  const clinical = CLINICAL_ROLES.has(session.staff.role);
+  // A restricted medico-legal file: only doctors, nurses and supervisors see clinical details.
+  const [restricted, setRestricted] = useState(false);
+  useEffect(() => void isRestricted(id).then(setRestricted), [id, dataVersion]);
+  const hidden = restricted && !LEGAL_ROLES.has(session.staff.role);
+  const clinical = CLINICAL_ROLES.has(session.staff.role) && !hidden;
   const [allergies, setAllergies] = useState<Allergy[]>([]);
   const [problems, setProblems] = useState<Diagnosis[]>([]);
   useEffect(() => {
@@ -87,6 +93,8 @@ export function PatientView({ id }: { id: string }) {
         }
       />
       <main className="content">
+        <LegalPanel patient={patient} />
+        {hidden && <Banner tone="warn">{t("ml.hiddenForRole")}</Banner>}
         {patient.dischargedAt && <Banner tone="info">{t("patients.discharged")} · {fmtTime(patient.dischargedAt)}</Banner>}
         {clinical && <AllergyPanel patientId={patient.id} allergies={allergies} onChange={changed} />}
         {clinical && problems.length > 0 && (
@@ -164,8 +172,8 @@ export function PatientView({ id }: { id: string }) {
           </section>
         )}
 
-        <PatientLab patientId={patient.id} />
-        <PastStays patientId={patient.id} />
+        {!hidden && <PatientLab patientId={patient.id} />}
+        {!hidden && <PastStays patientId={patient.id} />}
         {clinical && <PatientCases patientId={patient.id} />}
         {clinical && <PatientMedicines patientId={patient.id} />}
         {clinical && <PreviousConsultations patientId={patient.id} fmtTime={fmtTime} />}

@@ -33,6 +33,9 @@ import {
   type SurveillanceEvent,
   type LabOrder,
   type Admission,
+  type Death,
+  type LegalCase,
+  type LegalEvent,
   type MedAdministration,
   type LabResult,
   labFlag,
@@ -922,6 +925,134 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
       }
     }
 
+    // ---- Deaths, legal cases (last-write-wins) and their log (append-only) ----
+    if (body.deaths.length || body.legalCases.length || body.legalEvents.length) {
+      const pids = [...new Set([...body.deaths, ...body.legalCases, ...body.legalEvents].map((r) => r.patientId))];
+      const patientsHere = new Set((await tx.patient.findMany({ where: { facilityId: ctx.facilityId, id: { in: pids } }, select: { id: true } })).map((p) => p.id));
+      const DOCTOR = new Set(["doctor", "supervisor"]);
+      const CLIN = new Set(["doctor", "supervisor", "nurse"]);
+      const BODY = new Set(["doctor", "supervisor", "nurse", "reception"]);
+      const deathEx = new Map((await tx.death.findMany({ where: { id: { in: body.deaths.map((x) => x.id) } }, select: { id: true, facilityId: true, patientId: true, updatedAt: true } })).map((x) => [x.id, x]));
+      for (const x of body.deaths) {
+        const ex = deathEx.get(x.id);
+        if (ex && (ex.facilityId !== ctx.facilityId || ex.patientId !== x.patientId)) {
+          reject(rejected, x.id, "other_facility");
+          continue;
+        }
+        if (!patientsHere.has(x.patientId)) {
+          reject(rejected, x.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(x.confirmedBy) || !staffIds.has(x.updatedBy)) {
+          reject(rejected, x.id, "unknown_staff");
+          continue;
+        }
+        // Only a doctor confirms a death and its causes.
+        if (!DOCTOR.has(staffRole.get(x.updatedBy) ?? "") || !DOCTOR.has(staffRole.get(x.confirmedBy) ?? "")) {
+          reject(rejected, x.id, "not_allowed");
+          continue;
+        }
+        const data = {
+          admissionId: x.admissionId ?? null, visitId: x.visitId ?? null, diedAt: clampFuture(x.diedAt, now), place: x.place,
+          causeImmediate: x.causeImmediate.trim(), causeImmediateCode: x.causeImmediateCode?.trim().toUpperCase() || null, causeDueTo: x.causeDueTo?.trim() || null,
+          causeUnderlying: x.causeUnderlying?.trim() || null, causeUnderlyingCode: x.causeUnderlyingCode?.trim().toUpperCase() || null, otherConditions: x.otherConditions?.trim() || null,
+          manner: x.manner, note: x.note?.trim() || null, updatedAt: clampFuture(x.updatedAt, now), updatedBy: x.updatedBy, deviceId: ctx.deviceId,
+        };
+        if (!ex) await tx.death.create({ data: { id: x.id, facilityId: ctx.facilityId, patientId: x.patientId, confirmedAt: d(x.confirmedAt), confirmedBy: x.confirmedBy, ...data } });
+        else if (incomingWins(ex.updatedAt, data.updatedAt)) await tx.death.update({ where: { id: x.id }, data });
+        else await tx.death.update({ where: { id: x.id }, data: { updatedAt: ex.updatedAt } }); // re-send newer copy
+        accepted.push(x.id);
+      }
+
+      const caseEx = new Map((await tx.legalCase.findMany({ where: { id: { in: body.legalCases.map((x) => x.id) } }, select: { id: true, facilityId: true, patientId: true, updatedAt: true } })).map((x) => [x.id, x]));
+      for (const c of body.legalCases) {
+        const ex = caseEx.get(c.id);
+        if (ex && (ex.facilityId !== ctx.facilityId || ex.patientId !== c.patientId)) {
+          reject(rejected, c.id, "other_facility");
+          continue;
+        }
+        if (!patientsHere.has(c.patientId)) {
+          reject(rejected, c.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(c.openedBy) || !staffIds.has(c.updatedBy)) {
+          reject(rejected, c.id, "unknown_staff");
+          continue;
+        }
+        if (!CLIN.has(staffRole.get(c.updatedBy) ?? "") || (!ex && !CLIN.has(staffRole.get(c.openedBy) ?? ""))) {
+          reject(rejected, c.id, "not_allowed");
+          continue;
+        }
+        const data = {
+          visitId: c.visitId ?? null, kind: c.type === "medico_legal" ? (c.kind ?? "other") : null, restricted: c.restricted,
+          circumstances: c.circumstances?.trim() || null, injuries: c.injuries, incapacityDays: c.incapacityDays ?? null,
+          authority: c.authority?.trim() || null, reference: c.reference?.trim() || null, escortName: c.escortName?.trim() || null,
+          escortBadge: c.escortBadge?.trim() || null, escortPhone: c.escortPhone?.trim() || null, restrictions: [...new Set(c.restrictions)],
+          closedAt: dn(c.closedAt), closedBy: c.closedAt ? (c.closedBy ?? c.updatedBy) : null, updatedAt: clampFuture(c.updatedAt, now), updatedBy: c.updatedBy, deviceId: ctx.deviceId,
+        };
+        if (!ex) await tx.legalCase.create({ data: { id: c.id, facilityId: ctx.facilityId, patientId: c.patientId, type: c.type, openedAt: d(c.openedAt), openedBy: c.openedBy, ...data } });
+        else if (incomingWins(ex.updatedAt, data.updatedAt)) await tx.legalCase.update({ where: { id: c.id }, data });
+        else await tx.legalCase.update({ where: { id: c.id }, data: { updatedAt: ex.updatedAt } });
+        accepted.push(c.id);
+      }
+
+      // Each log step belongs to a death or case of the same patient; who may write it depends on the step.
+      const caseIds = [...new Set(body.legalEvents.map((e) => e.caseId))];
+      const owners = new Map<string, { patientId: string; manner: string | null }>([
+        ...(await tx.death.findMany({ where: { facilityId: ctx.facilityId, id: { in: caseIds } }, select: { id: true, patientId: true, manner: true } })).map((x) => [x.id, { patientId: x.patientId, manner: x.manner }] as const),
+        ...(await tx.legalCase.findMany({ where: { facilityId: ctx.facilityId, id: { in: caseIds } }, select: { id: true, patientId: true } })).map((x) => [x.id, { patientId: x.patientId, manner: null }] as const),
+      ]);
+      const knownEv = new Set((await tx.legalEvent.findMany({ where: { id: { in: body.legalEvents.map((e) => e.id) } }, select: { id: true } })).map((e) => e.id));
+      const priorKinds = new Map<string, Set<string>>();
+      for (const e of await tx.legalEvent.findMany({ where: { facilityId: ctx.facilityId, caseId: { in: caseIds }, kind: { in: ["authority_clearance", "body_released"] } }, select: { caseId: true, kind: true } })) {
+        priorKinds.set(e.caseId, new Set([...(priorKinds.get(e.caseId) ?? []), e.kind]));
+      }
+      const roleFor: Record<string, Set<string>> = {
+        family_notified: BODY, body_to_mortuary: BODY, body_released: BODY, escort_changed: BODY,
+        authority_clearance: DOCTOR, evidence_collected: CLIN, evidence_handed: CLIN, authority_notified: CLIN, certificate_issued: CLIN, restraint_check: CLIN,
+      };
+      for (const e of [...body.legalEvents].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+        if (knownEv.has(e.id)) {
+          accepted.push(e.id);
+          continue;
+        }
+        if (!patientsHere.has(e.patientId)) {
+          reject(rejected, e.id, "unknown_patient");
+          continue;
+        }
+        if (!staffIds.has(e.createdBy)) {
+          reject(rejected, e.id, "unknown_staff");
+          continue;
+        }
+        if (!roleFor[e.kind]!.has(staffRole.get(e.createdBy) ?? "")) {
+          reject(rejected, e.id, "not_allowed");
+          continue;
+        }
+        const owner = owners.get(e.caseId);
+        if (!owner) {
+          reject(rejected, e.id, "unknown_observation"); // its death or case has not arrived yet
+          continue;
+        }
+        const prior = priorKinds.get(e.caseId) ?? new Set<string>();
+        // A body leaves once, to a named person, and after clearance when the death was not natural.
+        const badRelease = e.kind === "body_released" && (!e.personName?.trim() || prior.has("body_released") || (owner.manner !== null && owner.manner !== "natural" && !prior.has("authority_clearance")));
+        if (owner.patientId !== e.patientId || badRelease) {
+          reject(rejected, e.id, "invalid");
+          continue;
+        }
+        await tx.legalEvent.create({
+          data: {
+            id: e.id, facilityId: ctx.facilityId, caseId: e.caseId, patientId: e.patientId, kind: e.kind, item: e.item?.trim() || null, sealNumber: e.sealNumber?.trim() || null,
+            personName: e.personName?.trim() || null, personRole: e.personRole?.trim() || null, personId: e.personId?.trim() || null, personPhone: e.personPhone?.trim() || null,
+            reference: e.reference?.trim() || null, ok: e.ok ?? null, note: e.note?.trim() || null, createdAt: clampFuture(e.createdAt, now), createdBy: e.createdBy, deviceId: ctx.deviceId,
+          },
+        });
+        priorKinds.set(e.caseId, new Set([...prior, e.kind]));
+        knownEv.add(e.id);
+        accepted.push(e.id);
+      }
+    }
+
     // ---- Cash closings (append-only) -----------------------------------------
     if (body.closings.length) {
       const known = new Set((await tx.cashClosing.findMany({ where: { id: { in: body.closings.map((c) => c.id) } }, select: { id: true } })).map((c) => c.id));
@@ -1154,6 +1285,35 @@ export const toMedAdmin = (m: { id: string; prescriptionId: string; patientId: s
   id: m.id, prescriptionId: m.prescriptionId, patientId: m.patientId, scheduledFor: isoN(m.scheduledFor), status: m.status as MedAdministration["status"], note: m.note, createdAt: iso(m.createdAt), createdBy: m.createdBy,
 });
 
+export const toDeath = (x: {
+  id: string; patientId: string; admissionId: string | null; visitId: string | null; diedAt: Date; place: string; causeImmediate: string; causeImmediateCode: string | null;
+  causeDueTo: string | null; causeUnderlying: string | null; causeUnderlyingCode: string | null; otherConditions: string | null; manner: string; note: string | null;
+  confirmedAt: Date; confirmedBy: string; updatedAt: Date; updatedBy: string;
+}): Death => ({
+  id: x.id, patientId: x.patientId, admissionId: x.admissionId, visitId: x.visitId, diedAt: iso(x.diedAt), place: x.place as Death["place"], causeImmediate: x.causeImmediate,
+  causeImmediateCode: x.causeImmediateCode, causeDueTo: x.causeDueTo, causeUnderlying: x.causeUnderlying, causeUnderlyingCode: x.causeUnderlyingCode, otherConditions: x.otherConditions,
+  manner: x.manner as Death["manner"], note: x.note, confirmedAt: iso(x.confirmedAt), confirmedBy: x.confirmedBy, updatedAt: iso(x.updatedAt), updatedBy: x.updatedBy,
+});
+
+export const toLegalCase = (c: {
+  id: string; patientId: string; visitId: string | null; type: string; kind: string | null; restricted: boolean; circumstances: string | null; injuries: unknown; incapacityDays: number | null;
+  authority: string | null; reference: string | null; escortName: string | null; escortBadge: string | null; escortPhone: string | null; restrictions: string[];
+  openedAt: Date; openedBy: string; closedAt: Date | null; closedBy: string | null; updatedAt: Date; updatedBy: string;
+}): LegalCase => ({
+  id: c.id, patientId: c.patientId, visitId: c.visitId, type: c.type as LegalCase["type"], kind: c.kind as LegalCase["kind"], restricted: c.restricted, circumstances: c.circumstances,
+  injuries: (Array.isArray(c.injuries) ? c.injuries : []) as LegalCase["injuries"], incapacityDays: c.incapacityDays, authority: c.authority, reference: c.reference,
+  escortName: c.escortName, escortBadge: c.escortBadge, escortPhone: c.escortPhone, restrictions: c.restrictions as LegalCase["restrictions"],
+  openedAt: iso(c.openedAt), openedBy: c.openedBy, closedAt: isoN(c.closedAt), closedBy: c.closedBy, updatedAt: iso(c.updatedAt), updatedBy: c.updatedBy,
+});
+
+export const toLegalEvent = (e: {
+  id: string; caseId: string; patientId: string; kind: string; item: string | null; sealNumber: string | null; personName: string | null; personRole: string | null; personId: string | null;
+  personPhone: string | null; reference: string | null; ok: boolean | null; note: string | null; createdAt: Date; createdBy: string;
+}): LegalEvent => ({
+  id: e.id, caseId: e.caseId, patientId: e.patientId, kind: e.kind as LegalEvent["kind"], item: e.item, sealNumber: e.sealNumber, personName: e.personName, personRole: e.personRole,
+  personId: e.personId, personPhone: e.personPhone, reference: e.reference, ok: e.ok, note: e.note, createdAt: iso(e.createdAt), createdBy: e.createdBy,
+});
+
 export const toStaff = (s: { id: string; name: string; role: string; active: boolean; pinSetAt: Date }): Staff => ({
   id: s.id, name: s.name, role: s.role as Staff["role"], active: s.active, pinSetAt: s.pinSetAt.toISOString(),
 });
@@ -1172,7 +1332,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
 
   // All reads must come from ONE snapshot. Otherwise a push committing between
   // two queries could put a later seq in this page and an earlier one in no page.
-  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions, surveillance, labOrders, labResults, admissions, medAdmins] = await db.$transaction(
+  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions, surveillance, labOrders, labResults, admissions, medAdmins, deaths, legalCases, legalEvents] = await db.$transaction(
     async (tx) => [
       await tx.facility.findUniqueOrThrow({ where: { id: facilityId }, select: { id: true, name: true, mewsConfig: true } }),
       await listStaff(tx, facilityId),
@@ -1196,6 +1356,9 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
       await tx.labResult.findMany({ where, ...page }),
       await tx.admission.findMany({ where, ...page }),
       await tx.medAdministration.findMany({ where, ...page }),
+      await tx.death.findMany({ where, ...page }),
+      await tx.legalCase.findMany({ where, ...page }),
+      await tx.legalEvent.findMany({ where, ...page }),
     ] as const,
     { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 },
   );
@@ -1220,7 +1383,10 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     | { seq: bigint; kind: "labOrders"; v: LabOrder }
     | { seq: bigint; kind: "labResults"; v: LabResult }
     | { seq: bigint; kind: "admissions"; v: Admission }
-    | { seq: bigint; kind: "medAdmins"; v: MedAdministration };
+    | { seq: bigint; kind: "medAdmins"; v: MedAdministration }
+    | { seq: bigint; kind: "deaths"; v: Death }
+    | { seq: bigint; kind: "legalCases"; v: LegalCase }
+    | { seq: bigint; kind: "legalEvents"; v: LegalEvent };
 
   const all: Tagged[] = [
     ...patients.map((r) => ({ seq: r.seq, kind: "patients" as const, v: toPatient(r) })),
@@ -1243,10 +1409,13 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     ...labResults.map((r) => ({ seq: r.seq, kind: "labResults" as const, v: toLabResult(r) })),
     ...admissions.map((r) => ({ seq: r.seq, kind: "admissions" as const, v: toAdmission(r) })),
     ...medAdmins.map((r) => ({ seq: r.seq, kind: "medAdmins" as const, v: toMedAdmin(r) })),
+    ...deaths.map((r) => ({ seq: r.seq, kind: "deaths" as const, v: toDeath(r) })),
+    ...legalCases.map((r) => ({ seq: r.seq, kind: "legalCases" as const, v: toLegalCase(r) })),
+    ...legalEvents.map((r) => ({ seq: r.seq, kind: "legalEvents" as const, v: toLegalEvent(r) })),
   ].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
 
   const taken = all.slice(0, limit);
-  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [] };
+  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [], deaths: [], legalCases: [], legalEvents: [] };
   for (const t of taken) (changes[t.kind] as unknown[]).push(t.v);
 
   return {

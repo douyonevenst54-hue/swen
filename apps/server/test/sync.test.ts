@@ -699,3 +699,50 @@ suite("inpatient", () => {
     expect(pulled.changes.medAdmins?.map((m) => m.status)).toEqual(["given"]);
   });
 });
+
+suite("death and legal", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+  const t = (ms = 0) => new Date(Date.now() + ms).toISOString();
+
+  it("only doctors confirm deaths; a body from an unnatural death needs clearance, and leaves once to a named person", async () => {
+    const { facility, nurse, doctor } = await makeFacility(db);
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    const death = { id: randomUUID(), patientId: p.id, diedAt: t(), place: "emergency" as const, causeImmediate: "Choc emorajik", manner: "homicide" as const, confirmedAt: t(), confirmedBy: doctor.id, updatedAt: t(), updatedBy: doctor.id };
+    const byNurse = { ...death, id: randomUUID(), confirmedBy: nurse.id, updatedBy: nurse.id };
+    const ev = (kind: string, over: object = {}) => ({ id: randomUUID(), caseId: death.id, patientId: p.id, kind, createdAt: t(), createdBy: nurse.id, ...over }) as never;
+    const family = ev("family_notified", { personName: "Mari" });
+    const early = ev("body_released", { personName: "Mari", createdAt: t(10) });
+    const res = await pushChanges(db, ctx, { patients: [p], deaths: [death, byNurse], legalEvents: [family, early] });
+    expect(new Map(res.rejected.map((r) => [r.id, r.reason]))).toEqual(new Map([[byNurse.id, "not_allowed"], [(early as { id: string }).id, "invalid"]]));
+
+    const clearanceByNurse = ev("authority_clearance", { createdAt: t(20) });
+    const clearance = ev("authority_clearance", { createdBy: doctor.id, reference: "Juj de pè, PV 123", createdAt: t(30) });
+    const noName = ev("body_released", { createdAt: t(40) });
+    const release = ev("body_released", { personName: "Mari Jozef", personId: "CIN 123", createdAt: t(50) });
+    const again = ev("body_released", { personName: "Lòt moun", createdAt: t(60) });
+    const res2 = await pushChanges(db, ctx, { legalEvents: [clearanceByNurse, clearance, noName, release, again] });
+    expect(new Map(res2.rejected.map((r) => [r.id, r.reason]))).toEqual(
+      new Map([
+        [(clearanceByNurse as { id: string }).id, "not_allowed"],
+        [(noName as { id: string }).id, "invalid"],
+        [(again as { id: string }).id, "invalid"],
+      ]),
+    );
+
+    // Custody case with a restraint check; a check for an unknown case waits.
+    const custody = { id: randomUUID(), patientId: p.id, type: "custody" as const, restricted: true, injuries: [], restrictions: ["guard_present", "restrained"] as ("guard_present" | "restrained")[], authority: "PNH Delmas", escortName: "Ajan Pòl", openedAt: t(), openedBy: nurse.id, updatedAt: t(), updatedBy: nurse.id };
+    const check = { id: randomUUID(), caseId: custody.id, patientId: p.id, kind: "restraint_check" as const, ok: true, createdAt: t(), createdBy: nurse.id };
+    const orphan = { ...check, id: randomUUID(), caseId: randomUUID() };
+    const res3 = await pushChanges(db, ctx, { legalCases: [custody], legalEvents: [check, orphan] });
+    expect(res3.rejected.map((r) => r.reason)).toEqual(["unknown_observation"]);
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.deaths?.[0]?.manner).toBe("homicide");
+    expect(pulled.changes.legalCases?.[0]?.restrictions).toEqual(["guard_present", "restrained"]);
+    expect(pulled.changes.legalEvents?.map((e) => e.kind).sort()).toEqual(["authority_clearance", "body_released", "family_notified", "restraint_check"]);
+  });
+});

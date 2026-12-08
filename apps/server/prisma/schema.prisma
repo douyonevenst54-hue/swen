@@ -61,6 +61,9 @@ model Facility {
   labResults      LabResult[]
   admissions      Admission[]
   medAdmins       MedAdministration[]
+  deaths          Death[]
+  legalCases      LegalCase[]
+  legalEvents     LegalEvent[]
 }
 
 model Device {
@@ -718,5 +721,100 @@ model MedAdministration {
 
   @@index([facilityId, seq])
   @@index([prescriptionId])
+  @@index([patientId])
+}
+
+/// A death confirmed by a doctor (last write wins). See packages/core/src/legal.ts.
+model Death {
+  id                  String    @id @db.Uuid
+  facilityId          String    @db.Uuid
+  patientId           String    @db.Uuid
+  admissionId         String?   @db.Uuid
+  visitId             String?   @db.Uuid
+  diedAt              DateTime
+  place               String
+  causeImmediate      String
+  causeImmediateCode  String?
+  causeDueTo          String?
+  causeUnderlying     String?
+  causeUnderlyingCode String?
+  otherConditions     String?
+  manner              String
+  note                String?
+  confirmedAt         DateTime
+  confirmedBy         String    @db.Uuid
+  updatedAt           DateTime
+  updatedBy           String    @db.Uuid
+  deviceId            String?   @db.Uuid
+  receivedAt          DateTime  @default(now())
+  seq                 BigInt    @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([facilityId, diedAt])
+  @@index([patientId])
+}
+
+/// A medico-legal case or a patient in custody (last write wins).
+model LegalCase {
+  id             String    @id @db.Uuid
+  facilityId     String    @db.Uuid
+  patientId      String    @db.Uuid
+  visitId        String?   @db.Uuid
+  type           String
+  kind           String?
+  restricted     Boolean   @default(true)
+  circumstances  String?
+  injuries       Json      @default("[]")
+  incapacityDays Int?
+  authority      String?
+  reference      String?
+  escortName     String?
+  escortBadge    String?
+  escortPhone    String?
+  restrictions   String[]  @default([])
+  openedAt       DateTime
+  openedBy       String    @db.Uuid
+  closedAt       DateTime?
+  closedBy       String?   @db.Uuid
+  updatedAt      DateTime
+  updatedBy      String    @db.Uuid
+  deviceId       String?   @db.Uuid
+  receivedAt     DateTime  @default(now())
+  seq            BigInt    @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+}
+
+/// One step of a death, medico-legal or custody log (append-only).
+model LegalEvent {
+  id          String   @id @db.Uuid
+  facilityId  String   @db.Uuid
+  caseId      String   @db.Uuid
+  patientId   String   @db.Uuid
+  kind        String
+  item        String?
+  sealNumber  String?
+  personName  String?
+  personRole  String?
+  personId    String?
+  personPhone String?
+  reference   String?
+  ok          Boolean?
+  note        String?
+  createdAt   DateTime
+  createdBy   String   @db.Uuid
+  deviceId    String?  @db.Uuid
+  receivedAt  DateTime @default(now())
+  seq         BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([caseId])
   @@index([patientId])
 }

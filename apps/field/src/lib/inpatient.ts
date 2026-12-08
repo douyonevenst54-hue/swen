@@ -146,3 +146,10 @@ export async function bedTaken(ward: string, bed: string, exceptAdmissionId?: st
   const open = await db.admissions.where("status").equals("admitted").toArray();
   return open.find((a) => a.id !== exceptAdmissionId && a.ward.trim().toLowerCase() === ward.trim().toLowerCase() && (a.bed ?? "").trim().toLowerCase() === bed.trim().toLowerCase()) ?? null;
 }
+
+/** A death ends the stay (status "died"). */
+export async function closeStayForDeath(session: Session, patientId: string, at: string, db: SwenDb = localDb()): Promise<Admission | null> {
+  const open = await currentAdmission(patientId, db);
+  if (!open) return null;
+  return update(session, open.id, { status: "died", dischargedAt: at, dischargedBy: session.staff.id }, db);
+}
