@@ -1,6 +1,7 @@
 import { isAdmin } from "@/lib/admin";
 import { db } from "@/lib/db";
 import { currentFacility } from "@/lib/facility";
+import { logExport } from "@/lib/export-log";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +50,7 @@ export async function GET() {
       ].map(esc).join(","),
     );
   }
+  await logExport(facility.id, "observations_csv", "all", rows.length);
   const date = new Date().toISOString().slice(0, 10);
   return new Response("﻿" + lines.join("\n"), {
     headers: {

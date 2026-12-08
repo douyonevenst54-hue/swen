@@ -82,6 +82,9 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
         <a className="btn btn-secondary" href={`/labels?type=cards&patient=${patient.id}`}>
           {t("dash.printCard")}
         </a>
+        <a className="btn btn-secondary" href={`/api/export/fhir?patient=${patient.id}`}>
+          {t("fhir.download")}
+        </a>
       </div>
 
       <Section title={t("patients.section.identity")}>

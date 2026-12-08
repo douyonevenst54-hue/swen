@@ -38,6 +38,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             {legalAlerts > 0 && <span className="nav-badge">{legalAlerts}</span>}
           </Link>
           <Link href="/lab">{t("dash.lab.title")}</Link>
+          <Link href="/reports">{t("report.nav")}</Link>
           <Link href="/inventory">{t("dash.inventory")}</Link>
           <Link href="/billing">{t("dash.nav.billing")}</Link>
           <Link href="/trace">{t("dash.trace")}</Link>

@@ -48,12 +48,13 @@ export default async function AdminPage() {
 
   if (!facility) return facilitySection;
 
-  const [staff, devices, cabinets, codes, equipment] = await Promise.all([
+  const [staff, devices, cabinets, codes, equipment, exportsLog] = await Promise.all([
     db().staff.findMany({ where: { facilityId: facility.id }, orderBy: [{ active: "desc" }, { name: "asc" }] }),
     db().device.findMany({ where: { facilityId: facility.id }, orderBy: [{ revokedAt: "asc" }, { lastSeenAt: "desc" }] }),
     db().cabinet.findMany({ where: { facilityId: facility.id }, orderBy: { name: "asc" } }),
     db().enrollmentCode.findMany({ where: { facilityId: facility.id, usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" } }),
     db().equipment.findMany({ where: { facilityId: facility.id }, orderBy: [{ active: "desc" }, { code: "asc" }] }),
+    db().exportLog.findMany({ where: { facilityId: facility.id }, orderBy: { at: "desc" }, take: 50 }),
   ]);
   const config = resolveMewsConfig(facility.mewsConfig);
 
@@ -268,6 +269,46 @@ export default async function AdminPage() {
 
         {facilitySection}
       </div>
+
+      <Section
+        title={t("exports.title")}
+        actions={
+          <a href="/api/export/fhir?resource=Patient">{t("fhir.patients")}</a>
+        }
+      >
+        <p className="muted small">{t("exports.note")}</p>
+        {exportsLog.length === 0 ? (
+          <p className="muted">{t("common.none")}</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("dash.when")}</th>
+                  <th>{t("exports.kind")}</th>
+                  <th>{t("exports.scope")}</th>
+                  <th className="num">{t("exports.rows")}</th>
+                  <th>IP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exportsLog.map((e) => (
+                  <tr key={e.id}>
+                    <td>{fmtDateTime(e.at)}</td>
+                    <td>{t(`exports.k.${e.kind}` as MessageKey)}</td>
+                    <td>{e.scope}</td>
+                    <td className="num">{e.rows ?? ""}</td>
+                    <td>
+                      {e.ip}
+                      {e.userAgent && <small className="block muted">{e.userAgent.slice(0, 60)}</small>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
 
       <Section title={t("dash.mewsSettings")}>
         <p className="muted small">{t("dash.mewsHelp")}</p>
