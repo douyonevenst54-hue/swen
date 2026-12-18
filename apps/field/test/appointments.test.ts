@@ -15,11 +15,10 @@ async function setup() {
   const p = await savePatient(reception, { ward: "", givenName: "Lina", familyName: "Pòl", sex: "F", birthYear: 1995 }, db);
   return { db, reception, p };
 }
+/** A time on a Haiti calendar day (the app groups appointments by Haiti days, whatever the test machine's zone). */
 const at = (daysFromNow: number, h: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() + daysFromNow);
-  d.setHours(h, 0, 0, 0);
-  return d.toISOString();
+  const day = localDay(new Date(Date.now() + daysFromNow * 86_400_000));
+  return new Date(`${day}T${String(h).padStart(2, "0")}:00:00-05:00`).toISOString();
 };
 
 describe("appointments", () => {
