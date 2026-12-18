@@ -99,7 +99,7 @@ export type Observation = z.infer<typeof ObservationSchema>;
  */
 export const VisitKind = z.enum(["outpatient", "emergency", "inpatient"]);
 export type VisitKind = z.infer<typeof VisitKind>;
-export const VisitStatus = z.enum(["booked", "waiting", "triaged", "consulting", "done", "left", "cancelled"]);
+export const VisitStatus = z.enum(["booked", "waiting", "triaged", "consulting", "done", "left", "cancelled", "missed"]);
 export type VisitStatus = z.infer<typeof VisitStatus>;
 /** Emergency triage colour (South African Triage Scale): red = immediate … green = can wait. */
 export const TriageColor = z.enum(["red", "orange", "yellow", "green"]);

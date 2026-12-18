@@ -16,6 +16,7 @@ import { Dispense, Pharmacy } from "../screens/Pharmacy";
 import { PrescriptionPrint } from "../screens/PrescriptionPrint";
 import { CaseView, Protocol, SurveillanceList } from "../screens/Surveillance";
 import { LabList, LabPatient } from "../screens/Lab";
+import { AppointmentsDay, BookScreen } from "../screens/Appointments";
 import { AdmitScreen, DischargeScreen, Handover, StayPrint, StayView } from "../screens/Inpatient";
 import { BodyTag, DeathCertificate, DeathForm, DeathView, LegalCaseView, MedicoLegalCertificate, Mortuary } from "../screens/Legal";
 import { RecordVitals } from "../screens/RecordVitals";
@@ -54,6 +55,8 @@ function Unlocked({ updateReady, onUpdate }: { updateReady: boolean; onUpdate: (
   if (a === "patient" && b && c === "prescription") return <PrescriptionPrint key={b} patientId={b} />;
   if (a === "visit" && b && c === "protocol") return <Protocol key={b} visitId={b} next={query.get("next")} />;
   if (a === "surveillance") return b ? <CaseView key={b} caseId={b} /> : <SurveillanceList />;
+  if (a === "patient" && b && c === "book") return <BookScreen key={b} patientId={b} />;
+  if (a === "appointments") return <AppointmentsDay day={query.get("day")} />;
   if (a === "patient" && b && c === "admit") return <AdmitScreen key={b} patientId={b} visitId={query.get("visit")} />;
   if (a === "stay" && b) return c === "discharge" ? <DischargeScreen key={b} admissionId={b} /> : c === "print" ? <StayPrint key={b} admissionId={b} /> : <StayView key={b} admissionId={b} />;
   if (a === "patient" && b && c === "death") return <DeathForm key={b} patientId={b} />;

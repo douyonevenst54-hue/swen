@@ -27,6 +27,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         <nav>
           <Link href="/">{t("dash.overview")}</Link>
           <Link href="/queue">{t("queue.title")}</Link>
+          <Link href="/appointments">{t("dash.appt.title")}</Link>
           <Link href="/surveillance">
             {t("nav.surveillance")}
             {waiting.length > 0 && <span className="nav-badge">{waiting.length}</span>}

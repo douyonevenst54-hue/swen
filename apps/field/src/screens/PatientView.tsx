@@ -13,6 +13,7 @@ import { PatientCases } from "./Surveillance";
 import { PatientLab } from "./Lab";
 import { PastStays, StayLink } from "./Inpatient";
 import { LegalPanel } from "./Legal";
+import { PatientAppointments } from "./Appointments";
 import { isRestricted, LEGAL_ROLES } from "../lib/legal";
 import type { Allergy, Diagnosis } from "@swen/core";
 import { formatHtg } from "@swen/core";
@@ -174,6 +175,7 @@ export function PatientView({ id }: { id: string }) {
 
         {!hidden && <PatientLab patientId={patient.id} />}
         {!hidden && <PastStays patientId={patient.id} />}
+        <PatientAppointments patientId={patient.id} />
         {clinical && <PatientCases patientId={patient.id} />}
         {clinical && <PatientMedicines patientId={patient.id} />}
         {clinical && <PreviousConsultations patientId={patient.id} fmtTime={fmtTime} />}
