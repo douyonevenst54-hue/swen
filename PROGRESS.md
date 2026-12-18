@@ -244,3 +244,12 @@ No migration (uses the existing LoginThrottle table).
 **What changed.** `npm run db:seed` creates staff with known PINs (111111 …), so it now refuses to run, with exit code 1 and a plain message, when `NODE_ENV=production` or when the database holds any facility other than the demo one it would create. `-- --force` overrides both, for a deliberate demo. One difference from the TODO wording ("refuse when the database already has facilities"): re-running on a database whose only facility is the demo is still allowed, because the seed only adds what is missing and the local test routine re-runs it; the danger is a database with a real facility, and that is refused. Documented in `docs/DEPLOY.md`.
 
 **Verification.** Unit tests for the rule; on the local demo database: normal re-run works, `NODE_ENV=production` refuses, an added real facility makes it refuse and name it, `--force` goes through.
+## 2026-12-17 — Missing or weak secrets stop the server at start (production-readiness item 6)
+
+**What changed.**
+- `src/lib/env-check.ts` checks every setting: DATABASE_URL set; ADMIN_PASSWORD set, not the `.env.example` value, at least 12 characters; SESSION_SECRET at least 32 characters; KEY_ENCRYPTION_KEY 32 bytes in base64; STAFF_SESSION_DAYS a positive number if set. Messages name the setting, never its value.
+- **At start** (`src/instrumentation.ts`): with any problem the server logs the list and refuses to serve (every request gets a bare 500 that shows nothing).
+- **At deploy:** a Vercel *production* build runs the same check (in `next.config.ts`) and fails with the list, so the live version keeps running instead of being replaced by one that cannot start. The secrets are set for Production only and marked sensitive, so I could not see them; if this build fails on Vercel, the fix is in Vercel → Settings → Environment Variables, and the site stays up meanwhile.
+- The login also refuses a weak password (defence in depth).
+
+**Verification.** Unit tests; locally a server started with a short ADMIN_PASSWORD logs the problem and returns 500 without details; a normal start works; a production build with a short password fails with the message, a correct one and a normal build pass; full suites and the UI flow.

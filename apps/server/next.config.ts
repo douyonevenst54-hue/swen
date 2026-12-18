@@ -1,5 +1,7 @@
 import path from "node:path";
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import { envProblems } from "./src/lib/env-check";
 
 const repoRoot = path.join(process.cwd(), "../..");
 
@@ -36,4 +38,15 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase: string): NextConfig {
+  // A Vercel production build with missing or weak secrets fails here, so the
+  // live version keeps running instead of a new one that cannot start
+  // (src/instrumentation.ts refuses to start in that case).
+  if (phase === PHASE_PRODUCTION_BUILD && process.env.VERCEL_ENV === "production") {
+    const problems = envProblems(process.env);
+    if (problems.length) {
+      throw new Error(`Production settings on Vercel need fixing before this can deploy:\n- ${problems.join("\n- ")}`);
+    }
+  }
+  return nextConfig;
+}

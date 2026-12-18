@@ -1,4 +1,5 @@
 import "server-only";
+import { ADMIN_PASSWORD_MIN, ADMIN_PASSWORD_PLACEHOLDER } from "./env-check";
 
 function required(name: string): string {
   const v = process.env[name];
@@ -12,7 +13,9 @@ export const env = {
   },
   /** Password for the supervisor dashboard. */
   get adminPassword() {
-    return required("ADMIN_PASSWORD");
+    const p = required("ADMIN_PASSWORD");
+    if (p === ADMIN_PASSWORD_PLACEHOLDER || p.length < ADMIN_PASSWORD_MIN) throw new Error(`ADMIN_PASSWORD must be your own passphrase of at least ${ADMIN_PASSWORD_MIN} characters`);
+    return p;
   },
   /** Secret for signing dashboard session cookies (32+ random bytes). */
   get sessionSecret() {
