@@ -24,4 +24,4 @@ Full outpatient journey for the February 2027 clinic test first (items 1–5), t
 - [x] 5. Lab: orders from the consultation, lab screen to enter results with units and normal ranges, abnormal flag, results back to the doctor, charges from the price list
 - [x] 6. Inpatient: admission (ward, bed, bed board), medication administration chart from prescriptions, nursing notes and shift handover, doctor's daily round note, discharge summary (printed) with follow-up appointment, referral letter with QR and counter-referral
 - [x] 7. Death and mortuary (confirmation, ICD-10 causes, certificate, QR body tag, release log, unclaimed-body alert), medico-legal flag (restricted access, body map, evidence chain, authority log, certificate), patients in custody (escort, restrictions, restraint checks)
-- [ ] 8. Insurance (WAITING FOR JHON: insurers, claim forms, price lists) — MSPP monthly report and FHIR export done
+- [ ] 8. Insurance: generic support done (insurers, coverage, insurer share on charges, monthly claims with CSV). WAITING FOR JHON: the real insurers, their claim forms and price lists — MSPP monthly report and FHIR export done

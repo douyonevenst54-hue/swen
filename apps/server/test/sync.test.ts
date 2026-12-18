@@ -773,3 +773,43 @@ suite("monthly report and FHIR from the database", () => {
     expect((await loadMonthReport(db, facility.id, "2026-10"))?.consultations.total).toBe(0);
   });
 });
+
+suite("insurance", () => {
+  let db: Db;
+  beforeAll(() => {
+    db = testDb();
+  });
+  afterAll(() => db.$disconnect());
+  const t = (ms = 0) => new Date(Date.now() + ms).toISOString();
+
+  it("records coverage from the front desk and keeps a valid insurer share on charges", async () => {
+    const { facility, nurse } = await makeFacility(db);
+    const reception = await db.staff.create({ data: { facilityId: facility.id, name: "Resepsyon", role: "reception", pinHash: "x" } });
+    const insurer = await db.insurer.create({ data: { id: randomUUID(), facilityId: facility.id, code: "ASSUR", name: "Asirans Demo", coveragePercent: 80, updatedAt: new Date() } });
+    const ctx = { facilityId: facility.id, deviceId: randomUUID() };
+    const p = patient(nurse.id, { ward: "" });
+    const other = patient(nurse.id, { ward: "" });
+    const cov = { id: randomUUID(), patientId: p.id, insurerId: insurer.id, memberNumber: "M-123", relation: "self" as const, active: true, createdAt: t(), createdBy: reception.id, updatedAt: t(), updatedBy: reception.id };
+    const byNurse = { ...cov, id: randomUUID(), createdBy: nurse.id, updatedBy: nurse.id };
+    const charge = (over: object) => ({ id: randomUUID(), patientId: p.id, code: "CONS", description: "Konsiltasyon", quantity: 1, unitPrice: 50_000, amount: 50_000, source: "checkin" as const, createdAt: t(), createdBy: reception.id, ...over });
+    const good = charge({ coverageId: cov.id, insurerShare: 40_000 });
+    const tooBig = charge({ coverageId: cov.id, insurerShare: 60_000 });
+    const notHis = { ...charge({ coverageId: cov.id, insurerShare: 40_000 }), patientId: other.id };
+    const res = await pushChanges(db, ctx, { patients: [p, other], coverages: [cov, byNurse], charges: [good, tooBig, notHis] });
+    expect(res.rejected.map((r) => [r.id, r.reason])).toEqual([[byNurse.id, "not_allowed"]]);
+    const stored = new Map((await db.charge.findMany({ where: { facilityId: facility.id } })).map((c) => [c.id, c]));
+    expect(stored.get(good.id)).toMatchObject({ coverageId: cov.id, insurerShare: 40_000 });
+    expect(stored.get(tooBig.id)).toMatchObject({ coverageId: null, insurerShare: null }); // the charge stays, the share goes
+    expect(stored.get(notHis.id)).toMatchObject({ coverageId: null, insurerShare: null });
+
+    // A cancellation takes back exactly the share of the line it cancels, whatever the tablet sent.
+    const cancel = charge({ quantity: -1, amount: -50_000, voidsId: good.id, reason: "Erè", coverageId: null, insurerShare: null });
+    expect((await pushChanges(db, ctx, { charges: [cancel] })).rejected).toEqual([]);
+    expect(await db.charge.findUniqueOrThrow({ where: { id: cancel.id } })).toMatchObject({ coverageId: cov.id, insurerShare: -40_000 });
+
+    const pulled = await pullChanges(db, facility.id, null);
+    expect(pulled.changes.insurers?.map((i) => i.code)).toEqual(["ASSUR"]);
+    expect(pulled.changes.coverages?.map((c) => c.memberNumber)).toEqual(["M-123"]);
+    expect(pulled.changes.charges?.find((c) => c.id === good.id)?.insurerShare).toBe(40_000);
+  });
+});

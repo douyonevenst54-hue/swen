@@ -6,7 +6,7 @@
  * (needs a person to look at it; see Settings).
  */
 import Dexie, { type EntityTable } from "dexie";
-import type { Allergy, CashClosing, Charge, ClinicalNote, Diagnosis, Prescription, SurveillanceEvent, LabOrder, LabResult, Admission, MedAdministration, Death, LegalCase, LegalEvent, Equipment, Escalation, Item, Observation, Patient, Payment, ServicePrice, StockMovement, Visit } from "@swen/core";
+import type { Allergy, CashClosing, Charge, ClinicalNote, Diagnosis, Prescription, SurveillanceEvent, LabOrder, LabResult, Admission, MedAdministration, Death, LegalCase, LegalEvent, Insurer, Coverage, Equipment, Escalation, Item, Observation, Patient, Payment, ServicePrice, StockMovement, Visit } from "@swen/core";
 
 export type Dirty = 0 | 1 | 2;
 
@@ -70,6 +70,7 @@ export type MedAdminRow = MedAdministration & { dirty: Dirty };
 export type DeathRow = Death & { dirty: Dirty };
 export type LegalCaseRow = LegalCase & { dirty: Dirty };
 export type LegalEventRow = LegalEvent & { dirty: Dirty };
+export type CoverageRow = Coverage & { dirty: Dirty };
 export type EscalationRow = Escalation & { dirty: Dirty };
 export type ItemRow = Item & { dirty: Dirty };
 export type MovementRow = StockMovement & { dirty: Dirty };
@@ -77,7 +78,7 @@ export type EquipmentRow = Equipment;
 
 export interface RejectedRow {
   id: string;
-  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements" | "charges" | "payments" | "closings" | "notes" | "diagnoses" | "allergies" | "prescriptions" | "surveillance" | "labOrders" | "labResults" | "admissions" | "medAdmins" | "deaths" | "legalCases" | "legalEvents";
+  table: "patients" | "visits" | "observations" | "escalations" | "items" | "movements" | "charges" | "payments" | "closings" | "notes" | "diagnoses" | "allergies" | "prescriptions" | "surveillance" | "labOrders" | "labResults" | "admissions" | "medAdmins" | "deaths" | "legalCases" | "legalEvents" | "coverages";
   reason: string;
   at: string;
 }
@@ -98,6 +99,8 @@ export class SwenDb extends Dexie {
   equipment!: EntityTable<EquipmentRow, "id">;
   visits!: EntityTable<VisitRow, "id">;
   prices!: EntityTable<ServicePrice, "id">;
+  insurers!: EntityTable<Insurer, "id">;
+  coverages!: EntityTable<CoverageRow, "id">;
   charges!: EntityTable<ChargeRow, "id">;
   payments!: EntityTable<PaymentRow, "id">;
   closings!: EntityTable<ClosingRow, "id">;
@@ -155,6 +158,8 @@ export class SwenDb extends Dexie {
     this.version(9).stores({ admissions: "id, patientId, status, dirty, updatedAt", medAdmins: "id, prescriptionId, patientId, dirty, createdAt" });
     // v10: deaths, medico-legal and custody cases, and their log.
     this.version(10).stores({ deaths: "id, patientId, dirty, updatedAt", legalCases: "id, patientId, type, dirty, updatedAt", legalEvents: "id, caseId, patientId, dirty, createdAt" });
+    // v11: insurers (from the dashboard) and patients' coverage.
+    this.version(11).stores({ insurers: "id, code", coverages: "id, patientId, dirty, updatedAt" });
   }
 }
 

@@ -211,3 +211,18 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **Verification.** core (status moves, day tally, no-show rate), tablet tests (one booking per day, day and upcoming lists, arrival joins the queue and charges, no-show then late arrival, walk-in already in the queue closes the booking without a second charge), full UI flow twice against a running server (reception books for tomorrow from the patient page, sees it on the day list without an "arrived" button before the day, cancels it), dashboard page checked in a browser.
 
 No migration (the visit status is stored as text).
+
+## 2026-12-17 — Insurance: insurers, coverage, insurer share, monthly claims (roadmap item 8, generic part)
+
+**What changed.**
+- **Insurers** are managed on the dashboard (**Asirè ak reklamasyon** page): code, name, usual share paid (%), active or not; they reach the tablets like the price list. The seed adds one example, "Asirans Demo" (80 %).
+- **A patient's insurance** (tablet patient page, front desk / cash desk / supervisors): insurer, member number, policy holder and relation when it is not the patient, a share that overrides the insurer's usual one, valid-until date; one plan at a time (a new one ends the old one); "end this insurance".
+- **Every new bill line** (check-in, appointment arrival, lab, pharmacy, manual) records the insurance in force and the **insurer's share**, rounded to the gourde; a cancellation takes back exactly that share. The bill shows the insurer's part per line, a banner "Insured: … pays 80 %", and the totals **Asirans peye / Pasyan peye**; the balance the cash desk collects is now the **patient's part** only (the cash-desk list of who owes follows).
+- **Monthly claims** (dashboard): for a month, each insurer's lines not yet claimed (cancelled lines left out); "Prepare the claim" freezes them (a line can be on one claim only); the claim page lists date, patient, member number, code, amount and insurer share; a line the insurer refuses can be marked **rejected** with a reason (the amount claimed drops); **mark as sent** (with a reference), **record the payment** (full → paid, less → partly paid); print and **CSV** (Haiti date and time, names, member numbers, amounts in HTG). The CSV download is in the export log. The page shows what is still owed by insurers.
+- Server: only the front desk, cash desk and supervisors record coverage. A charge keeps its insurer share only if the coverage is that patient's and the share is between 0 and the amount; otherwise the charge is kept without a share (a bill never blocks care). A cancellation's share is always the opposite of the original's, whatever the tablet sent.
+
+**Not yet (waiting for Jhon).** The real insurers, their claim forms and price lists (some insurers pay their own tariff rather than a percentage of ours; some exclude services or need pre-authorisation). A rejected line is not moved to the patient's bill automatically.
+
+**Verification.** core (coverage in force, share rounding, bill split, claimable lines), server sync test (coverage roles, valid/invalid shares, cancellation share, pull), tablet test (shares on charges, cancellation, bill split, plan override, ended insurance), full UI flow twice against a running server (reception adds insurance, books a visit for today, marks the arrival; the bill shows "asirans 400 HTG" and "Asirans peye 400 HTG"), dashboard checked in a browser (prepare December's claim, reject a line, mark sent, partial payment, CSV, nothing left to claim afterwards).
+
+**Migration:** `20261218010000_insurance` (two new nullable columns on Charge; four new tables).

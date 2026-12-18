@@ -269,10 +269,46 @@ export const ChargeSchema = z.object({
   source: ChargeSource,
   voidsId: uuid.nullable().optional(),
   reason: z.string().max(300).nullable().optional(),
+  /** The patient's insurance when the charge was made, and the part the insurer pays (centimes; negative on a cancellation). */
+  coverageId: uuid.nullable().optional(),
+  insurerShare: money.nullable().optional(),
   createdAt: isoDateTime,
   createdBy: uuid,
 });
 export type Charge = z.infer<typeof ChargeSchema>;
+
+/** An insurer the facility works with (managed on the dashboard, sent to tablets like the price list). */
+export const InsurerSchema = z.object({
+  id: uuid,
+  code: z.string().min(1).max(30),
+  name: z.string().min(1).max(120),
+  /** Share of each charge the insurer pays, unless the patient's coverage says otherwise. */
+  coveragePercent: z.number().int().min(0).max(100),
+  active: z.boolean(),
+  updatedAt: isoDateTime,
+});
+export type Insurer = z.infer<typeof InsurerSchema>;
+
+export const CoverageRelation = z.enum(["self", "spouse", "child", "other"]);
+
+/** A patient's insurance (last write wins). */
+export const CoverageSchema = z.object({
+  id: uuid,
+  patientId: uuid,
+  insurerId: uuid,
+  memberNumber: z.string().min(1).max(60),
+  holderName: z.string().max(120).nullable().optional(),
+  relation: CoverageRelation.default("self"),
+  /** Overrides the insurer's default share for this patient's plan. */
+  coveragePercent: z.number().int().min(0).max(100).nullable().optional(),
+  validUntil: isoDate.nullable().optional(),
+  active: z.boolean(),
+  createdAt: isoDateTime,
+  createdBy: uuid,
+  updatedAt: isoDateTime,
+  updatedBy: uuid,
+});
+export type Coverage = z.infer<typeof CoverageSchema>;
 
 export const PaymentMethod = z.enum(["cash", "moncash", "natcash", "card", "transfer", "waiver"]);
 export type PaymentMethod = z.infer<typeof PaymentMethod>;
@@ -665,6 +701,7 @@ export const PushRequestSchema = z.object({
   deaths: z.array(DeathSchema).max(PUSH_BATCH_LIMIT).default([]),
   legalCases: z.array(LegalCaseSchema).max(PUSH_BATCH_LIMIT).default([]),
   legalEvents: z.array(LegalEventSchema).max(PUSH_BATCH_LIMIT).default([]),
+  coverages: z.array(CoverageSchema).max(PUSH_BATCH_LIMIT).default([]),
 });
 export type PushRequest = z.infer<typeof PushRequestSchema>;
 /** A push body before defaults are filled in: lists that are left out are empty. */
@@ -728,6 +765,8 @@ export interface PullResponse {
     deaths?: Death[];
     legalCases?: LegalCase[];
     legalEvents?: LegalEvent[];
+    insurers?: Insurer[];
+    coverages?: Coverage[];
     equipment: Equipment[];
   };
 }

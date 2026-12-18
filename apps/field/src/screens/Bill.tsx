@@ -1,3 +1,4 @@
+import { CoverageBanner } from "./Insurance";
 import { formatHtg, NEEDS_REFERENCE, parseHtg, voidedIds, type MessageKey, type PaymentMethod, type ServicePrice } from "@swen/core";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Banner, Empty, Field, Segmented, TopBar } from "../app/components";
@@ -43,6 +44,7 @@ export function Bill({ patientId }: { patientId: string }) {
     <>
       <TopBar title={`${t("bill.title")}: ${patient.givenName} ${patient.familyName}`} sub={patient.number ?? undefined} backTo="/cashier" />
       <main className="content narrow">
+        <CoverageBanner patientId={patientId} />
         <section className="panel">
           <div className="row-between">
             <h2>{t("bill.lines")}</h2>
@@ -71,7 +73,10 @@ export function Bill({ patientId }: { patientId: string }) {
                         </button>
                       )}
                     </td>
-                    <td className="amount">{formatHtg(c.amount)}</td>
+                    <td className="amount">
+                      {formatHtg(c.amount)}
+                      {!!c.insurerShare && <small className="block muted">{t("ins.lineShare", { amount: formatHtg(c.insurerShare) })}</small>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -82,6 +87,18 @@ export function Bill({ patientId }: { patientId: string }) {
               <dt>{t("bill.charged")}</dt>
               <dd>{formatHtg(summary.charged)}</dd>
             </div>
+            {summary.insurer !== 0 && (
+              <>
+                <div>
+                  <dt>{t("ins.insurerPart")}</dt>
+                  <dd>{formatHtg(summary.insurer)}</dd>
+                </div>
+                <div>
+                  <dt>{t("ins.patientPart")}</dt>
+                  <dd>{formatHtg(summary.patientShare)}</dd>
+                </div>
+              </>
+            )}
             <div>
               <dt>{t("bill.paid")}</dt>
               <dd>{formatHtg(summary.paid)}</dd>
