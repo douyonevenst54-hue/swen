@@ -262,3 +262,13 @@ No migration (uses the existing LoginThrottle table).
 - **Unknown page** (`app/not-found.tsx`): "Paj la pa egziste" with a link back, in the chosen language.
 
 **Verification.** In a browser against a build with a temporary page that throws a message marked secret: status 500, the dashboard menu stays, Kreyòl text and reference shown, the secret message is absent from the page and present in the server log; French after switching language; an unknown address gives 404 with the French page. The temporary page was removed before committing. Full suites pass.
+
+## 2026-12-17 — npm audit: 0 vulnerabilities (production-readiness item 8)
+
+**What changed.** `npm audit` went from 11 findings (2 critical, 3 high, 6 moderate) to none:
+- `npm audit fix` (no breaking changes): vite 8.3.5 → 8.4.4 (critical: dev-server remote code execution), cross-spawn (critical), semver and terser (moderate).
+- `effect` (high, ReDoS) comes from `prisma` → `@prisma/config`, which pins 3.20.0; npm's own fix was to downgrade Prisma to 6. Instead an `overrides` entry lifts it to 3.22.6 (same major).
+- `glob`/`minimatch` (moderate) come from the PWA plugin's `workbox-build` (build-time only); a scoped override gives it glob 15.0.8 / minimatch 11.0.17 instead of downgrading vite-plugin-pwa.
+- Installed with the pinned `npx npm@11.21.1`; `package-lock.json` keeps its `libc` entries.
+
+**Verification.** Prisma client generates; the field app builds with the same 17 precached files (smaller because of the vite update); full build, all suites, lint and the UI flow pass. CI runs `prisma migrate deploy` (the Prisma engine download is blocked in this sandbox, so `validate`/`migrate status` were not run locally).

@@ -22,5 +22,11 @@
     "esbuild@0.28.2": true,
     "prisma@7.10.1": true
   },
-  "packageManager": "npm@11.21.1"
+  "packageManager": "npm@11.21.1",
+  "overrides": {
+    "effect": "3.22.6",
+    "workbox-build": {
+      "glob": "15.0.8"
+    }
+  }
 }
