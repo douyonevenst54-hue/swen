@@ -32,8 +32,11 @@ docs              architecture, clinical safety, deployment
 
 ## Run it locally
 
-Needs Node 20+, **npm 11+** (`npm i -g npm@11`; npm 10 has a bug with this
-workspace) and PostgreSQL 16 (or a Neon database).
+Needs Node 20+, **npm 11+** and PostgreSQL 16 (or a Neon database). npm 10
+removes the `libc` entries for `@next/swc-*` from `package-lock.json`, which
+breaks installs on Linux; `.npmrc` sets `engine-strict=true` so npm 10 refuses
+to install. Upgrade with `npm i -g npm@11`, or run any command as
+`npx npm@11.21.1 …` (CI and Vercel do this).
 
 ```bash
 npm install
@@ -60,6 +63,20 @@ New setup code from the command line: `npm run setup-code --workspace @swen/serv
 > proposes a new migration right away, review it before applying.
 
 ## Tests
+
+Settings the tests read (none are needed for the core tests):
+
+| Variable | Used by | What |
+| --- | --- | --- |
+| `TEST_DATABASE_URL` | server tests | A Postgres database **only for tests** (it is emptied), with the migrations applied: `DATABASE_URL=$TEST_DATABASE_URL npm run db:deploy -w @swen/server`. Without it the integration tests are skipped. |
+| `SWEN_E2E_SERVER` | field tests | URL of a running server for the tablet walk-throughs. |
+| `SWEN_E2E_CODES`, `SWEN_E2E_UI_CODE` | field tests | Fresh setup codes for that server. |
+| `SWEN_E2E_PIN` | field tests | PIN of the seeded nurse (111111). |
+
+The server itself reads `apps/server/.env` (see `.env.example`): `DATABASE_URL`,
+`DIRECT_DATABASE_URL` (Neon's non-pooled URL, migrations only; falls back to
+`DATABASE_URL`), `ADMIN_PASSWORD` (12+ characters), `SESSION_SECRET`,
+`KEY_ENCRYPTION_KEY`. It refuses to start if any is missing or weak.
 
 ```bash
 npm test --workspace @swen/core       # MEWS bands, Bluetooth parsing, stock, translations
