@@ -2,18 +2,20 @@
 
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { DASHBOARD_ACTOR_ID, DEFAULT_MEWS_CONFIG, isLocale, MovementType, Role, validateMewsConfig } from "@swen/core";
 import { ADMIN_COOKIE, ADMIN_SESSION_HOURS, makeAdminCookieValue, requireAdmin } from "@/lib/admin";
 import { createCabinet } from "@/lib/cabinets";
+import { clientIp } from "@/lib/client-ip";
 import { hashPin, isValidPin, safeEqual } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { createSetupCode, revokeDevice } from "@/lib/devices";
 import { env } from "@/lib/env";
 import { FACILITY_COOKIE, currentFacility } from "@/lib/facility";
 import { getI18n, LANG_COOKIE } from "@/lib/locale";
+import { clearLoginFailures, loginLockedFor, recordLoginFailure } from "@/lib/login-throttle";
 import { withFacilityLock } from "@/lib/sync";
 
 export type FormState = { ok: boolean; message?: string; secret?: string; at?: number } | null;
@@ -25,22 +27,19 @@ const cookieOpts = { httpOnly: true, sameSite: "lax" as const, secure: process.e
 
 // ---- Session & preferences ----------------------------------------------------
 
-const loginAttempts = new Map<string, { n: number; until: number }>();
-
 export async function login(_: FormState, form: FormData): Promise<FormState> {
   const { t } = await getI18n();
-  // Basic brute-force brake (per server instance).
-  const key = "admin";
-  const state = loginAttempts.get(key);
-  if (state && state.until > Date.now()) return fail(t("unlock.lockedOut", { minutes: Math.ceil((state.until - Date.now()) / 60_000) }));
+  // Brute-force brake shared by all server instances: per client IP and global.
+  const ip = clientIp(await headers());
+  const lockedMs = await loginLockedFor(db(), ip);
+  if (lockedMs > 0) return fail(t("unlock.lockedOut", { minutes: Math.ceil(lockedMs / 60_000) }));
 
   const password = String(form.get("password") ?? "");
   if (!password || !safeEqual(password, env.adminPassword)) {
-    const n = (state?.n ?? 0) + 1;
-    loginAttempts.set(key, { n: n >= 5 ? 0 : n, until: n >= 5 ? Date.now() + 5 * 60_000 : 0 });
+    await recordLoginFailure(db(), ip);
     return fail(t("dash.wrongPassword"));
   }
-  loginAttempts.delete(key);
+  await clearLoginFailures(db(), ip);
   (await cookies()).set(ADMIN_COOKIE, makeAdminCookieValue(), { ...cookieOpts, maxAge: ADMIN_SESSION_HOURS * 3600 });
   redirect("/");
 }

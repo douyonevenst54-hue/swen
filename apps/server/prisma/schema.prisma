@@ -835,3 +835,14 @@ model ExportLog {
 
   @@index([facilityId, at])
 }
+
+/// Failed dashboard logins per client IP ("ip:<address>") and for all clients ("global").
+model LoginThrottle {
+  key         String    @id
+  failures    Int       @default(0)
+  windowStart DateTime
+  lockedUntil DateTime?
+  updatedAt   DateTime
+
+  @@index([updatedAt])
+}

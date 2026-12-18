@@ -181,3 +181,20 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **Verification.** core tests for the report (age groups, once-per-person diagnoses, removals, cases ruled out, bed-days across the month boundary, deaths within 48 h, lab positivity with corrections, referrals) and FHIR builders (identifiers, LOINC, ICD-10, interpretations, transaction bundle); server test building a month from synced records; in a browser against the local server: report page, CSV, FHIR per patient and for all patients, export log on the Admin page; full UI flow still passes.
 
 **Migration:** `20261209010000_export_log` (one new table).
+
+## 2026-12-18 — Admin login brute-force brake in the database
+
+**What changed.**
+- The dashboard login (`login` in `apps/server/src/app/actions.ts`) no longer keeps one in-memory counter under the key `"admin"`. Failed passwords are now counted in a new table `LoginThrottle`, so all server instances (Vercel) share the counts, in `apps/server/src/lib/login-throttle.ts`:
+  - **Per client IP:** 5 wrong passwords within 15 min lock that IP for 15 min. Other IPs, including the supervisor's, can still log in.
+  - **Globally:** 30 wrong passwords from all IPs together within 15 min lock the login for everyone for 15 min, against guessing spread over many addresses. Attempts made while locked are not counted, so a single IP can never trigger the global lock (it needs at least 6 addresses).
+  - A correct password clears that IP's count. Rows untouched for 24 h are deleted on the next failure. Counting locks the row, so parallel attempts all count.
+- New `apps/server/src/lib/client-ip.ts` (first `x-forwarded-for` entry, then `x-real-ip`), now also used by the export audit log.
+
+**Verification** (clean `npx npm@11.21.1 ci`, throwaway local PostgreSQL 16, the CI env, `CI=true`): `npm run typecheck` pass; `db:deploy` applied all 12 migrations; `prisma migrate diff` (database vs `schema.prisma`) no difference; `npm test` pass (core 138, field 16 + 2 skipped, server 42 incl. 7 new in `test/login-throttle.test.ts`: per-IP lock, other IPs unaffected, window expiry, clear on success, global lock over many IPs, parallel failures, stale rows); `npm run build` pass. Not tried against a deployed server.
+
+**Note.** The IP comes from the proxy headers. On Vercel the platform sets them; behind another proxy (a local clinic server), the proxy must overwrite `x-forwarded-for`, or a client can rotate fake IPs and only the global lock applies.
+
+**Question for the owner.** Are the thresholds right (5 per IP / 30 global per 15 min, 15 min lock)? The global lock still lets someone with many addresses lock the supervisor out for 15 min at a time; the numbers are constants at the top of `login-throttle.ts`.
+
+**Migration:** `20261218000000_login_throttle` (one new table).
