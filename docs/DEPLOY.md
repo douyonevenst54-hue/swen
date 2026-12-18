@@ -33,7 +33,7 @@ npm run db:seed --workspace @swen/server        # optional demo data (refuses in
 On Vercel:
 
 - **Root directory:** `apps/server`
-- **Install command:** `cd ../.. && npm install`
+- **Install command:** `cd ../.. && npx -y npm@11.21.1 install --no-audit --no-fund` (already set in `apps/server/vercel.json`; npm 11 is required, see README)
 - **Build command:** `cd ../.. && npm run build --workspace @swen/field && npm run build --workspace @swen/server`
 - **Environment variables:** everything from `.env.example`.
 - Add `npm run db:deploy --workspace @swen/server` to your release step (or

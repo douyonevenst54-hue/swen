@@ -11,7 +11,7 @@ The steps below make Swen safe to run with real patients. They are in priority o
 - [x] Add an audit log for patient-data access: record every CSV export from `apps/server/src/app/api/export/observations/route.ts` (names, MRNs, vitals for the whole facility) with time and IP in a new table, and list the exports on `apps/server/src/app/(dash)/admin/page.tsx`
 - [x] Add `error.tsx`, `global-error.tsx`, and `not-found.tsx` under `apps/server/src/app/`. None exist, so an error in a server action (for example `throw new Error("No facility")` in `facilityOrThrow`, `apps/server/src/app/actions.ts`) shows the default Next error page. Show a translated message that leaks no details
 - [x] Clear the remaining `npm audit` findings: `cross-spawn` (critical, fixed by `npm audit fix`) and `effect` through `prisma`/`@prisma/config` (high, ReDoS). Use the pinned `npx npm@11.21.1` so `package-lock.json` keeps its `libc` fields
-- [ ] Enforce npm 11 in the docs and the toolchain. npm 10 strips the `libc` entries for `@next/swc-*` from `package-lock.json`. Add `"npm": ">=11"` to `engines` plus `engine-strict=true` in `.npmrc`, and document test and env setup (`TEST_DATABASE_URL`, `DIRECT_DATABASE_URL`) in `README.md` and `docs/DEPLOY.md`
+- [x] Enforce npm 11 in the docs and the toolchain. npm 10 strips the `libc` entries for `@next/swc-*` from `package-lock.json`. Add `"npm": ">=11"` to `engines` plus `engine-strict=true` in `.npmrc`, and document test and env setup (`TEST_DATABASE_URL`, `DIRECT_DATABASE_URL`) in `README.md` and `docs/DEPLOY.md`
 
 # TODO: feature roadmap (after the items above)
 

@@ -15,7 +15,8 @@
     "dev:field": "npm run dev --workspace @swen/field"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "npm": ">=11"
   },
   "allowScripts": {
     "@prisma/engines@7.10.1": true,

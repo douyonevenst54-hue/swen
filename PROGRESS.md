@@ -272,3 +272,11 @@ No migration (uses the existing LoginThrottle table).
 - Installed with the pinned `npx npm@11.21.1`; `package-lock.json` keeps its `libc` entries.
 
 **Verification.** Prisma client generates; the field app builds with the same 17 precached files (smaller because of the vite update); full build, all suites, lint and the UI flow pass. CI runs `prisma migrate deploy` (the Prisma engine download is blocked in this sandbox, so `validate`/`migrate status` were not run locally).
+
+## 2026-12-17 — npm 11 required (production-readiness item 9; last of the list)
+
+**What changed.** `package.json` `engines` now requires npm 11 and `.npmrc` sets `engine-strict=true`, so `npm install` with npm 10 stops with EBADENGINE instead of quietly removing the `libc` entries from `package-lock.json`. Only installs are affected: `npm run …` still works with npm 10, so Vercel (install already runs `npx -y npm@11.21.1`, build runs the system npm) and CI (installs npm 11.21.1 first) are unchanged. README explains why and lists every setting the tests and server read (`TEST_DATABASE_URL`, the `SWEN_E2E_*` ones, `DIRECT_DATABASE_URL` and the secrets); `docs/DEPLOY.md` shows the real install command.
+
+**Verification.** npm 10 install → EBADENGINE; npm 11 install works; npm 10 `run typecheck` and `run build` still pass.
+
+All production-readiness items are done. The only open roadmap item is 8 (insurance), waiting for Jhon's real insurers and forms.
