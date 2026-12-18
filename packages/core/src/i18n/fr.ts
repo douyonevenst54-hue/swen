@@ -266,6 +266,7 @@ export const fr: Record<MessageKey, string> = {
   "dash.when": "Quand",
   "dash.export": "Exporter en CSV",
   "enroll.invalidCode": "Ce code est incorrect ou a expiré.",
+  "enroll.tooMany": "Trop de codes incorrects depuis ce réseau. Attendez 15 minutes, puis réessayez.",
   "unlock.staffInactive": "Ce compte est désactivé. Adressez-vous à votre superviseur.",
   "sync.sessionExpired": "Verrouillez puis déverrouillez en ligne pour synchroniser.",
   "sync.waiting": "{n} enregistrement(s) attendent des données d'un autre appareil.",

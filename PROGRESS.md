@@ -226,3 +226,15 @@ No migration (the visit status is stored as text).
 **Verification.** core (coverage in force, share rounding, bill split, claimable lines), server sync test (coverage roles, valid/invalid shares, cancellation share, pull), tablet test (shares on charges, cancellation, bill split, plan override, ended insurance), full UI flow twice against a running server (reception adds insurance, books a visit for today, marks the arrival; the bill shows "asirans 400 HTG" and "Asirans peye 400 HTG"), dashboard checked in a browser (prepare December's claim, reject a line, mark sent, partial payment, CSV, nothing left to claim afterwards).
 
 **Migration:** `20261218010000_insurance` (two new nullable columns on Charge; four new tables).
+
+## 2026-12-17 — Rate limits on the device endpoints (production-readiness item 4)
+
+**What changed.** The dashboard login's brute-force brake is now a shared throttle (`apps/server/src/lib/throttle.ts`), counted in the database so all server instances agree, used by three entry points:
+- **Dashboard login:** unchanged (5 wrong passwords per network, 30 overall, in 15 minutes → 15-minute lock). Its counts keep their old keys.
+- **Tablet enrollment** (`POST /api/v1/enroll`): 10 wrong or expired setup codes from one network in 15 minutes lock that network for 15 minutes; 50 overall lock enrollment for everyone. A successful enrollment clears that network's count. The tablet says "Too many wrong codes from this network. Wait 15 minutes, then try again." in Kreyòl, French and English.
+- **Cabinet door sensors** (`POST /api/v1/cabinet/events`): 20 bad tokens from one network in 15 minutes lock that network for 15 minutes. No lock for everyone: one client could otherwise silence every cabinet. A cabinet sharing a network with a flooding client gets refused too, but its firmware queues events and retries, so they arrive late, not lost.
+- A locked client gets HTTP 429 with the error `too_many_attempts` and the time it may try again.
+
+**Verification.** New server tests (enroll lock per network and overall, success clears the count, cabinet lock per network only, entry points counted apart) plus the existing login tests; HTTP check against a running build (the 11th wrong code from one network gets 429 while another network still gets a normal answer; the 21st bad cabinet token gets 429); full suites and the UI flow.
+
+No migration (uses the existing LoginThrottle table).
