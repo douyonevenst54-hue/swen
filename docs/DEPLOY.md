@@ -27,7 +27,7 @@ online and must be set up again (data already synced to the server is safe).
 npm install                     # npm 11+ (see README)
 cp apps/server/.env.example apps/server/.env    # fill it in
 npm run db:deploy --workspace @swen/server      # apply migrations
-npm run db:seed --workspace @swen/server        # optional demo data
+npm run db:seed --workspace @swen/server        # optional demo data (refuses in production or next to a real facility; `-- --force` overrides)
 ```
 
 On Vercel:
