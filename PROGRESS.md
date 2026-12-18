@@ -238,3 +238,9 @@ No migration (the visit status is stored as text).
 **Verification.** New server tests (enroll lock per network and overall, success clears the count, cabinet lock per network only, entry points counted apart) plus the existing login tests; HTTP check against a running build (the 11th wrong code from one network gets 429 while another network still gets a normal answer; the 21st bad cabinet token gets 429); full suites and the UI flow.
 
 No migration (uses the existing LoginThrottle table).
+
+## 2026-12-17 — Demo seed guard (production-readiness item 5)
+
+**What changed.** `npm run db:seed` creates staff with known PINs (111111 …), so it now refuses to run, with exit code 1 and a plain message, when `NODE_ENV=production` or when the database holds any facility other than the demo one it would create. `-- --force` overrides both, for a deliberate demo. One difference from the TODO wording ("refuse when the database already has facilities"): re-running on a database whose only facility is the demo is still allowed, because the seed only adds what is missing and the local test routine re-runs it; the danger is a database with a real facility, and that is refused. Documented in `docs/DEPLOY.md`.
+
+**Verification.** Unit tests for the rule; on the local demo database: normal re-run works, `NODE_ENV=production` refuses, an added real facility makes it refuse and name it, `--force` goes through.

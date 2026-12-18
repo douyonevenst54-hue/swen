@@ -3,6 +3,9 @@
  * device setup code. Run with `npm run db:seed` after `prisma migrate dev`.
  *
  *   SEED_FACILITY_NAME="Lopital Sen Mak" npm run db:seed
+ *
+ * Refuses to run in production or on a database with other facilities
+ * (see src/lib/seed-guard.ts) unless `-- --force` is passed.
  */
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
@@ -11,6 +14,7 @@ import { DASHBOARD_ACTOR_ID } from "@swen/core";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { hashPin } from "../src/lib/crypto";
 import { createSetupCode } from "../src/lib/devices";
+import { seedRefusal } from "../src/lib/seed-guard";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set");
@@ -44,6 +48,13 @@ const ITEMS: [string, string, string, string, string, number][] = [
 
 async function main() {
   const name = process.env.SEED_FACILITY_NAME ?? "Lopital Demo";
+  const facilityNames = (await db.facility.findMany({ select: { name: true } })).map((f) => f.name);
+  const refusal = seedRefusal({ nodeEnv: process.env.NODE_ENV, force: process.argv.includes("--force"), seedName: name, facilityNames });
+  if (refusal) {
+    console.error(refusal);
+    process.exitCode = 1;
+    return;
+  }
   let facility = await db.facility.findFirst({ where: { name } });
   if (!facility) facility = await db.facility.create({ data: { name } });
   console.log(`Facility: ${facility.name} (${facility.id})`);
