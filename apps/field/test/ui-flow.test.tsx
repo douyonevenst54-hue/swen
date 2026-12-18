@@ -697,6 +697,47 @@ suite("field app UI flow (Kreyòl)", () => {
     fireEvent.click(within(apptRow).getByRole("button", { name: "Anile" }));
     await waitFor(() => expect(document.querySelector(`.queue-row a[href="#/patient/${deskPatientId}"]`)?.closest(".queue-row")?.textContent).toMatch(/Anile$/), { timeout: 5000 });
 
+    // ---- Insurance: reception records it; a visit today is split between insurer and patient ----
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    await screen.findByRole("heading", { name: "Jan Batis Pyè" }, { timeout: 5000 });
+    const insPanel = await waitFor(() => {
+      const el = document.querySelector(".ins-panel");
+      if (!el) throw new Error("no insurance panel yet");
+      return el as HTMLElement;
+    });
+    fireEvent.click(within(insPanel).getByRole("button", { name: "Ajoute asirans" }));
+    await waitFor(() => expect((within(insPanel).getByLabelText("Asirè") as HTMLSelectElement).selectedOptions[0]?.textContent).toMatch(/Asirans Demo \(80 %\)/));
+    typeInto(within(insPanel).getByLabelText("Nimewo asire"), "AD-778");
+    fireEvent.click(within(insPanel).getByRole("button", { name: "Anrejistre" }));
+    await waitFor(() => expect(document.querySelector(".ins-panel")?.textContent).toMatch(/Asirans Demo · 80 %.*AD-778/), { timeout: 5000 });
+    fireEvent.click(screen.getByRole("link", { name: "Pran randevou" }));
+    const todayIso = await waitFor(() => {
+      const el = screen.getByLabelText("Jou") as HTMLInputElement;
+      if (!el.value) throw new Error("no day yet");
+      return (el.min as string) || el.value;
+    });
+    fireEvent.change(screen.getByLabelText("Jou"), { target: { value: todayIso } });
+    fireEvent.change(screen.getByLabelText("Lè"), { target: { value: "00:15" } });
+    await waitFor(() => expect(screen.getByLabelText("Sèvis").tagName).toBe("SELECT"));
+    fireEvent.change(screen.getByLabelText("Sèvis"), { target: { value: "Konsiltasyon jeneral" } });
+    fireEvent.click(screen.getByRole("button", { name: "Fikse randevou a" }));
+    const todayRow = await waitFor(() => {
+      const row = [...document.querySelectorAll(`.queue-row a[href="#/patient/${deskPatientId}"]`)].map((a) => a.closest(".queue-row") as HTMLElement).find((r) => /Randevou$/.test(r.querySelector(".queue-main")?.textContent ?? ""));
+      if (!row) throw new Error("today's appointment not listed yet");
+      return row;
+    }, { timeout: 5000 });
+    fireEvent.click(within(todayRow).getByRole("button", { name: "Li rive" }));
+    await waitFor(() => expect(within(todayRow).queryByRole("button", { name: "Li rive" })).toBeNull(), { timeout: 5000 });
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}/bill`;
+    });
+    await screen.findByText(/Asire: Asirans Demo · AD-778 · peye 80 %/, {}, { timeout: 5000 });
+    await screen.findByText("asirans 400 HTG", {}, { timeout: 5000 });
+    const insTotals = document.querySelector(".bill-totals") as HTMLElement;
+    expect(insTotals.textContent).toMatch(/Asirans peye400 HTG/);
+
     // ---- Death: not natural, so the body is held until the authorities clear it -----------------
     await switchTo(/Doktè Demo/, "222222");
     act(() => {

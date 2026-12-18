@@ -45,19 +45,24 @@ export function voidedIds(records: { id: string; voidsId?: string | null }[]): S
 export interface BillSummary {
   /** Sum of all charges, cancellations included (so cancelled lines net to zero). */
   charged: number;
+  /** The part insurers pay (claimed from them, not asked of the patient). */
+  insurer: number;
+  /** What the patient pays: charged minus the insurers' part. */
+  patientShare: number;
   /** Money received, waivers excluded. */
   paid: number;
   /** Fees waived. */
   waived: number;
-  /** What the patient still owes; negative means the facility owes the patient. */
+  /** What the patient still owes of their share; negative means the facility owes the patient. */
   balance: number;
 }
 
-export function summarizeBill(charges: Pick<Charge, "amount">[], payments: Pick<Payment, "amount" | "method">[]): BillSummary {
+export function summarizeBill(charges: Pick<Charge, "amount" | "insurerShare">[], payments: Pick<Payment, "amount" | "method">[]): BillSummary {
   const charged = charges.reduce((s, c) => s + c.amount, 0);
+  const insurer = charges.reduce((s, c) => s + (c.insurerShare ?? 0), 0);
   const waived = payments.filter((p) => p.method === "waiver").reduce((s, p) => s + p.amount, 0);
   const paid = payments.filter((p) => p.method !== "waiver").reduce((s, p) => s + p.amount, 0);
-  return { charged, paid, waived, balance: charged - paid - waived };
+  return { charged, insurer, patientShare: charged - insurer, paid, waived, balance: charged - insurer - paid - waived };
 }
 
 /** Totals per method for the payments a cashier took in a period (cancellations net out). */

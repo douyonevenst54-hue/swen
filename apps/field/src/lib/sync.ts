@@ -19,7 +19,7 @@ export type SyncOutcome =
   | { status: "error"; message: string };
 
 // Order matters: a visit needs its patient, and vitals may point at a visit.
-const TABLES = ["patients", "items", "visits", "observations", "escalations", "movements", "charges", "payments", "closings", "notes", "diagnoses", "allergies", "prescriptions", "surveillance", "labOrders", "labResults", "admissions", "medAdmins", "deaths", "legalCases", "legalEvents"] as const;
+const TABLES = ["patients", "items", "visits", "observations", "escalations", "movements", "charges", "payments", "closings", "notes", "diagnoses", "allergies", "prescriptions", "surveillance", "labOrders", "labResults", "admissions", "medAdmins", "deaths", "legalCases", "legalEvents", "coverages"] as const;
 type Table = (typeof TABLES)[number];
 
 let running: Promise<SyncOutcome> | null = null;
@@ -76,7 +76,7 @@ async function pushAll(auth: ApiAuth, key: CryptoKey, db: SwenDb): Promise<{ acc
   const retryLater = new Set<string>();
 
   for (let round = 0; round < 100; round++) {
-    const batch: Record<Table, { id: string }[]> = { patients: [], items: [], visits: [], observations: [], escalations: [], movements: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [], deaths: [], legalCases: [], legalEvents: [] };
+    const batch: Record<Table, { id: string }[]> = { patients: [], items: [], visits: [], observations: [], escalations: [], movements: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [], deaths: [], legalCases: [], legalEvents: [], coverages: [] };
     let total = 0;
     for (const table of TABLES) {
       const rows = (await db[table].where("dirty").equals(1).limit(PUSH_BATCH_LIMIT + retryLater.size).toArray()) as unknown as { id: string }[];
@@ -106,6 +106,7 @@ async function pushAll(auth: ApiAuth, key: CryptoKey, db: SwenDb): Promise<{ acc
       deaths: batch.deaths.map(strip) as PushRequest["deaths"],
       legalCases: batch.legalCases.map(strip) as PushRequest["legalCases"],
       legalEvents: batch.legalEvents.map(strip) as PushRequest["legalEvents"],
+      coverages: batch.coverages.map(strip) as PushRequest["coverages"],
       observations: batch.observations.map(strip) as PushRequest["observations"],
       escalations: batch.escalations.map(strip) as PushRequest["escalations"],
       movements: batch.movements.map(strip) as PushRequest["movements"],
@@ -167,7 +168,7 @@ async function pullAll(auth: ApiAuth, session: Session, db: SwenDb): Promise<num
     await applyPull(session.key, data, db);
     await setMeta("clockOffsetMs", clockOffsetMs(data.serverTime, sentAt, receivedAt), db);
     const c = data.changes;
-    pulled += c.patients.length + (c.visits?.length ?? 0) + c.observations.length + c.escalations.length + c.items.length + c.movements.length + (c.equipment?.length ?? 0) + (c.prices?.length ?? 0) + (c.charges?.length ?? 0) + (c.payments?.length ?? 0) + (c.closings?.length ?? 0) + (c.notes?.length ?? 0) + (c.diagnoses?.length ?? 0) + (c.allergies?.length ?? 0) + (c.prescriptions?.length ?? 0) + (c.surveillance?.length ?? 0) + (c.labOrders?.length ?? 0) + (c.labResults?.length ?? 0) + (c.admissions?.length ?? 0) + (c.medAdmins?.length ?? 0) + (c.deaths?.length ?? 0) + (c.legalCases?.length ?? 0) + (c.legalEvents?.length ?? 0);
+    pulled += c.patients.length + (c.visits?.length ?? 0) + c.observations.length + c.escalations.length + c.items.length + c.movements.length + (c.equipment?.length ?? 0) + (c.prices?.length ?? 0) + (c.charges?.length ?? 0) + (c.payments?.length ?? 0) + (c.closings?.length ?? 0) + (c.notes?.length ?? 0) + (c.diagnoses?.length ?? 0) + (c.allergies?.length ?? 0) + (c.prescriptions?.length ?? 0) + (c.surveillance?.length ?? 0) + (c.labOrders?.length ?? 0) + (c.labResults?.length ?? 0) + (c.admissions?.length ?? 0) + (c.medAdmins?.length ?? 0) + (c.deaths?.length ?? 0) + (c.legalCases?.length ?? 0) + (c.legalEvents?.length ?? 0) + (c.insurers?.length ?? 0) + (c.coverages?.length ?? 0);
     if (!data.hasMore) break;
   }
   return pulled;
@@ -179,7 +180,7 @@ export async function applyPull(key: CryptoKey, data: PullResponse, db: SwenDb):
   const sealedPatients = await Promise.all(c.patients.map((p) => sealPatient(key, p, 0)));
   const sealedNotes = await Promise.all((c.notes ?? []).map((n) => sealNote(key, n, 0)));
 
-  await db.transaction("rw", [db.meta, db.patients, db.items, db.visits, db.observations, db.escalations, db.movements, db.equipment, db.prices, db.charges, db.payments, db.closings, db.notes, db.diagnoses, db.allergies, db.prescriptions, db.surveillance, db.labOrders, db.labResults, db.admissions, db.medAdmins, db.deaths, db.legalCases, db.legalEvents], async () => {
+  await db.transaction("rw", [db.meta, db.patients, db.items, db.visits, db.observations, db.escalations, db.movements, db.equipment, db.prices, db.charges, db.payments, db.closings, db.notes, db.diagnoses, db.allergies, db.prescriptions, db.surveillance, db.labOrders, db.labResults, db.admissions, db.medAdmins, db.deaths, db.legalCases, db.legalEvents, db.insurers, db.coverages], async () => {
     // Last-write-wins tables: keep a local unsynced edit only if it is newer.
     const localPatients = await db.patients.bulkGet(sealedPatients.map((p) => p.id));
     const patientsToPut = sealedPatients.filter((incoming, i) => {
@@ -206,6 +207,7 @@ export async function applyPull(key: CryptoKey, data: PullResponse, db: SwenDb):
     // Instruments are managed on the dashboard only.
     if (c.equipment?.length) await db.equipment.bulkPut(c.equipment);
     if (c.prices?.length) await db.prices.bulkPut(c.prices);
+    if (c.insurers?.length) await db.insurers.bulkPut(c.insurers);
     if (c.charges?.length) await db.charges.bulkPut(c.charges.map((x) => ({ ...x, dirty: 0 as const })));
     if (c.payments?.length) await db.payments.bulkPut(c.payments.map((x) => ({ ...x, dirty: 0 as const })));
     if (c.closings?.length) await db.closings.bulkPut(c.closings.map((x) => ({ ...x, dirty: 0 as const })));
@@ -219,6 +221,7 @@ export async function applyPull(key: CryptoKey, data: PullResponse, db: SwenDb):
     for (const [incomingRows, table] of [
       [c.deaths ?? [], db.deaths],
       [c.legalCases ?? [], db.legalCases],
+      [c.coverages ?? [], db.coverages],
     ] as const) {
       if (!incomingRows.length) continue;
       const tbl = table as unknown as DexieTable<{ id: string; updatedAt: string; dirty: Dirty }, string>;

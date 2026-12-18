@@ -20,6 +20,7 @@ import {
 } from "@swen/core";
 import { getMeta, localDb, setMeta, type ChargeRow, type PaymentRow, type SwenDb } from "./db";
 import { nowIso, openVisitFor } from "./repo";
+import { shareForCharge } from "./insurance";
 import type { Session } from "./session";
 
 /** Roles that see amounts and take payments. Clinicians never see money. */
@@ -50,6 +51,8 @@ export interface ChargeInput {
 
 export async function addCharge(session: Session, input: ChargeInput, db: SwenDb = localDb()): Promise<Charge> {
   const quantity = Math.max(1, Math.trunc(input.quantity));
+  // The patient's insurance pays its share of every new line.
+  const share = await shareForCharge(input.patientId, quantity * input.unitPrice, db);
   const c: Charge = {
     id: crypto.randomUUID(),
     patientId: input.patientId,
@@ -64,6 +67,8 @@ export async function addCharge(session: Session, input: ChargeInput, db: SwenDb
     source: input.source,
     voidsId: null,
     reason: null,
+    coverageId: share.coverageId,
+    insurerShare: share.insurerShare,
     createdAt: await nowIso(db),
     createdBy: session.staff.id,
   };
@@ -107,6 +112,7 @@ export async function cancelCharge(session: Session, chargeId: string, reason: s
     id: crypto.randomUUID(),
     quantity: -original.quantity,
     amount: -original.amount,
+    insurerShare: original.insurerShare != null ? -original.insurerShare : null,
     voidsId: original.id,
     reason: reason.trim(),
     createdAt: await nowIso(db),

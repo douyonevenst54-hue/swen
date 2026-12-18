@@ -37,7 +37,7 @@ describe("a patient's bill", () => {
 
   it("adds charges, nets cancellations, and separates waivers from money received", () => {
     const payments = [pay({ amount: 30000 }), pay({ amount: 5000, method: "waiver", reason: "Endijan" })];
-    expect(summarizeBill([consult, drug, cancelDrug], payments)).toEqual({ charged: 50000, paid: 30000, waived: 5000, balance: 15000 });
+    expect(summarizeBill([consult, drug, cancelDrug], payments)).toEqual({ charged: 50000, insurer: 0, patientShare: 50000, paid: 30000, waived: 5000, balance: 15000 });
     expect(voidedIds([consult, drug, cancelDrug])).toEqual(new Set([drug.id]));
   });
 

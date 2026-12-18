@@ -34,6 +34,8 @@ import {
   type LabOrder,
   type Admission,
   type Death,
+  type Insurer,
+  type Coverage,
   type LegalCase,
   type LegalEvent,
   type MedAdministration,
@@ -446,6 +448,49 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
       if (toCreate.length) await tx.stockMovement.createMany({ data: toCreate, skipDuplicates: true });
     }
 
+    // ---- Insurance coverage (last-write-wins) --------------------------------
+    // Front desk, cash desk and supervisors record a patient's insurance.
+    const coveragePatient = new Map<string, string>();
+    if (body.coverages.length) {
+      const COVER = new Set(["reception", "cashier", "supervisor"]);
+      const patientsHere = new Set((await tx.patient.findMany({ where: { facilityId: ctx.facilityId, id: { in: [...new Set(body.coverages.map((c) => c.patientId))] } }, select: { id: true } })).map((p) => p.id));
+      const insurersHere = new Set((await tx.insurer.findMany({ where: { facilityId: ctx.facilityId, id: { in: [...new Set(body.coverages.map((c) => c.insurerId))] } }, select: { id: true } })).map((i) => i.id));
+      const existing = new Map((await tx.coverage.findMany({ where: { id: { in: body.coverages.map((c) => c.id) } }, select: { id: true, facilityId: true, patientId: true, updatedAt: true } })).map((c) => [c.id, c]));
+      for (const c of body.coverages) {
+        const ex = existing.get(c.id);
+        if (ex && (ex.facilityId !== ctx.facilityId || ex.patientId !== c.patientId)) {
+          reject(rejected, c.id, "other_facility");
+          continue;
+        }
+        if (!patientsHere.has(c.patientId)) {
+          reject(rejected, c.id, "unknown_patient");
+          continue;
+        }
+        if (!insurersHere.has(c.insurerId)) {
+          reject(rejected, c.id, "invalid");
+          continue;
+        }
+        if (!staffIds.has(c.createdBy) || !staffIds.has(c.updatedBy)) {
+          reject(rejected, c.id, "unknown_staff");
+          continue;
+        }
+        if (!COVER.has(staffRole.get(c.updatedBy) ?? "")) {
+          reject(rejected, c.id, "not_allowed");
+          continue;
+        }
+        const data = {
+          insurerId: c.insurerId, memberNumber: c.memberNumber.trim(), holderName: c.holderName?.trim() || null, relation: c.relation,
+          coveragePercent: c.coveragePercent ?? null, validUntil: c.validUntil ?? null, active: c.active,
+          updatedAt: clampFuture(c.updatedAt, now), updatedBy: c.updatedBy, deviceId: ctx.deviceId,
+        };
+        if (!ex) await tx.coverage.create({ data: { id: c.id, facilityId: ctx.facilityId, patientId: c.patientId, createdAt: d(c.createdAt), createdBy: c.createdBy, ...data } });
+        else if (incomingWins(ex.updatedAt, data.updatedAt)) await tx.coverage.update({ where: { id: c.id }, data });
+        else await tx.coverage.update({ where: { id: c.id }, data: { updatedAt: ex.updatedAt } }); // re-send newer copy
+        coveragePatient.set(c.id, c.patientId);
+        accepted.push(c.id);
+      }
+    }
+
     // ---- Billing (append-only) -----------------------------------------------
     // A bill never blocks care: these records only describe money.
     if (body.charges.length || body.payments.length) {
@@ -460,11 +505,13 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
       const itemIds = [...new Set(body.charges.map((c) => c.itemId).filter((x): x is string => !!x))];
       const itemsHere = new Set(itemIds.length ? (await tx.item.findMany({ where: { facilityId: ctx.facilityId, id: { in: itemIds } }, select: { id: true } })).map((x) => x.id) : []);
       const linkVisit = (r: { visitId?: string | null; patientId: string }) => (r.visitId && visitPatient.get(r.visitId) === r.patientId ? r.visitId : null);
+      const coverageIds = [...new Set(body.charges.map((c) => c.coverageId).filter((x): x is string => !!x))].filter((id) => !coveragePatient.has(id));
+      if (coverageIds.length) for (const c of await tx.coverage.findMany({ where: { facilityId: ctx.facilityId, id: { in: coverageIds } }, select: { id: true, patientId: true } })) coveragePatient.set(c.id, c.patientId);
 
       // Charges: originals before the lines that cancel them.
       const charges = [...body.charges].sort((a, b) => Number(!!a.voidsId) - Number(!!b.voidsId));
       const knownCharges = new Map(
-        (await tx.charge.findMany({ where: { facilityId: ctx.facilityId, OR: [{ id: { in: charges.map((c) => c.id) } }, { id: { in: charges.map((c) => c.voidsId).filter((x): x is string => !!x) } }] }, select: { id: true, patientId: true, amount: true, quantity: true, voidsId: true } })).map((c) => [c.id, c]),
+        (await tx.charge.findMany({ where: { facilityId: ctx.facilityId, OR: [{ id: { in: charges.map((c) => c.id) } }, { id: { in: charges.map((c) => c.voidsId).filter((x): x is string => !!x) } }] }, select: { id: true, patientId: true, amount: true, quantity: true, voidsId: true, coverageId: true, insurerShare: true } })).map((c) => [c.id, c]),
       );
       const voidedCharges = new Set(
         (await tx.charge.findMany({ where: { facilityId: ctx.facilityId, voidsId: { in: charges.map((c) => c.voidsId).filter((x): x is string => !!x) } }, select: { voidsId: true } })).map((c) => c.voidsId!),
@@ -501,14 +548,27 @@ export async function pushChanges(db: Db, ctx: DeviceContext, input: PushRequest
           reject(rejected, c.id, "invalid");
           continue;
         }
+        // Insurance: kept only when the coverage is this patient's and the share fits the amount.
+        // A cancellation takes back exactly the share of the line it cancels.
+        let coverageId: string | null = null;
+        let insurerShare: number | null = null;
+        if (c.voidsId) {
+          const original = knownCharges.get(c.voidsId)!;
+          coverageId = original.coverageId ?? null;
+          insurerShare = original.insurerShare != null ? -original.insurerShare : null;
+        } else if (c.coverageId && coveragePatient.get(c.coverageId) === c.patientId && c.insurerShare != null && c.insurerShare >= 0 && c.insurerShare <= c.amount) {
+          coverageId = c.coverageId;
+          insurerShare = c.insurerShare;
+        }
         const row = {
+          coverageId, insurerShare,
           id: c.id, facilityId: ctx.facilityId, patientId: c.patientId, visitId: linkVisit(c), priceId: c.priceId ?? null,
           itemId: c.itemId && itemsHere.has(c.itemId) ? c.itemId : null, code: c.code, description: c.description,
           quantity: c.quantity, unitPrice: c.unitPrice, amount: c.amount, source: c.source, voidsId: c.voidsId ?? null,
           reason: c.reason?.trim() || null, createdAt: clampFuture(c.createdAt, now), createdBy: c.createdBy, deviceId: ctx.deviceId,
         };
         await tx.charge.create({ data: row });
-        knownCharges.set(c.id, { id: c.id, patientId: c.patientId, amount: c.amount, quantity: c.quantity, voidsId: c.voidsId ?? null });
+        knownCharges.set(c.id, { id: c.id, patientId: c.patientId, amount: c.amount, quantity: c.quantity, voidsId: c.voidsId ?? null, coverageId, insurerShare });
         if (c.voidsId) voidedCharges.add(c.voidsId);
         accepted.push(c.id);
       }
@@ -1177,10 +1237,24 @@ export const toPrice = (p: { id: string; code: string; name: string; category: s
 export const toCharge = (c: {
   id: string; patientId: string; visitId: string | null; priceId: string | null; itemId: string | null; code: string; description: string;
   quantity: number; unitPrice: number; amount: number; source: string; voidsId: string | null; reason: string | null; createdAt: Date; createdBy: string;
+  coverageId?: string | null; insurerShare?: number | null;
 }): Charge => ({
   id: c.id, patientId: c.patientId, visitId: c.visitId, priceId: c.priceId, itemId: c.itemId, code: c.code, description: c.description,
   quantity: c.quantity, unitPrice: c.unitPrice, amount: c.amount, source: c.source as Charge["source"], voidsId: c.voidsId, reason: c.reason,
+  coverageId: c.coverageId ?? null, insurerShare: c.insurerShare ?? null,
   createdAt: iso(c.createdAt), createdBy: c.createdBy,
+});
+
+export const toInsurer = (i: { id: string; code: string; name: string; coveragePercent: number; active: boolean; updatedAt: Date }): Insurer => ({
+  id: i.id, code: i.code, name: i.name, coveragePercent: i.coveragePercent, active: i.active, updatedAt: iso(i.updatedAt),
+});
+
+export const toCoverage = (c: {
+  id: string; patientId: string; insurerId: string; memberNumber: string; holderName: string | null; relation: string; coveragePercent: number | null;
+  validUntil: string | null; active: boolean; createdAt: Date; createdBy: string; updatedAt: Date; updatedBy: string;
+}): Coverage => ({
+  id: c.id, patientId: c.patientId, insurerId: c.insurerId, memberNumber: c.memberNumber, holderName: c.holderName, relation: c.relation as Coverage["relation"],
+  coveragePercent: c.coveragePercent, validUntil: c.validUntil, active: c.active, createdAt: iso(c.createdAt), createdBy: c.createdBy, updatedAt: iso(c.updatedAt), updatedBy: c.updatedBy,
 });
 
 export const toPayment = (p: {
@@ -1332,7 +1406,7 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
 
   // All reads must come from ONE snapshot. Otherwise a push committing between
   // two queries could put a later seq in this page and an earlier one in no page.
-  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions, surveillance, labOrders, labResults, admissions, medAdmins, deaths, legalCases, legalEvents] = await db.$transaction(
+  const [facility, staff, patients, visits, observations, escalations, items, movements, equipment, prices, charges, payments, closings, notes, diagnoses, allergies, prescriptions, surveillance, labOrders, labResults, admissions, medAdmins, deaths, legalCases, legalEvents, insurers, coverages] = await db.$transaction(
     async (tx) => [
       await tx.facility.findUniqueOrThrow({ where: { id: facilityId }, select: { id: true, name: true, mewsConfig: true } }),
       await listStaff(tx, facilityId),
@@ -1359,6 +1433,8 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
       await tx.death.findMany({ where, ...page }),
       await tx.legalCase.findMany({ where, ...page }),
       await tx.legalEvent.findMany({ where, ...page }),
+      await tx.insurer.findMany({ where, ...page }),
+      await tx.coverage.findMany({ where, ...page }),
     ] as const,
     { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 },
   );
@@ -1386,7 +1462,9 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     | { seq: bigint; kind: "medAdmins"; v: MedAdministration }
     | { seq: bigint; kind: "deaths"; v: Death }
     | { seq: bigint; kind: "legalCases"; v: LegalCase }
-    | { seq: bigint; kind: "legalEvents"; v: LegalEvent };
+    | { seq: bigint; kind: "legalEvents"; v: LegalEvent }
+    | { seq: bigint; kind: "insurers"; v: Insurer }
+    | { seq: bigint; kind: "coverages"; v: Coverage };
 
   const all: Tagged[] = [
     ...patients.map((r) => ({ seq: r.seq, kind: "patients" as const, v: toPatient(r) })),
@@ -1412,10 +1490,12 @@ export async function pullChanges(db: Db, facilityId: string, cursorRaw: string 
     ...deaths.map((r) => ({ seq: r.seq, kind: "deaths" as const, v: toDeath(r) })),
     ...legalCases.map((r) => ({ seq: r.seq, kind: "legalCases" as const, v: toLegalCase(r) })),
     ...legalEvents.map((r) => ({ seq: r.seq, kind: "legalEvents" as const, v: toLegalEvent(r) })),
+    ...insurers.map((r) => ({ seq: r.seq, kind: "insurers" as const, v: toInsurer(r) })),
+    ...coverages.map((r) => ({ seq: r.seq, kind: "coverages" as const, v: toCoverage(r) })),
   ].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
 
   const taken = all.slice(0, limit);
-  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [], deaths: [], legalCases: [], legalEvents: [] };
+  const changes: PullResponse["changes"] = { patients: [], visits: [], observations: [], escalations: [], items: [], movements: [], equipment: [], prices: [], charges: [], payments: [], closings: [], notes: [], diagnoses: [], allergies: [], prescriptions: [], surveillance: [], labOrders: [], labResults: [], admissions: [], medAdmins: [], deaths: [], legalCases: [], legalEvents: [], insurers: [], coverages: [] };
   for (const t of taken) (changes[t.kind] as unknown[]).push(t.v);
 
   return {

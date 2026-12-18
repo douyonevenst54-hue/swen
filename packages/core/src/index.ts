@@ -20,3 +20,4 @@ export * from "./inpatient";
 export * from "./legal";
 export * from "./mspp";
 export * from "./fhir";
+export * from "./insurance";

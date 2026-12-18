@@ -65,6 +65,9 @@ model Facility {
   legalCases      LegalCase[]
   legalEvents     LegalEvent[]
   exportLogs      ExportLog[]
+  insurers        Insurer[]
+  coverages       Coverage[]
+  claims          Claim[]
 }
 
 model Device {
@@ -412,6 +415,9 @@ model Charge {
   source      String
   voidsId     String?  @db.Uuid
   reason      String?
+  /// The patient's insurance when charged, and the insurer's part (centimes).
+  coverageId   String?  @db.Uuid
+  insurerShare Int?
   createdAt   DateTime
   createdBy   String   @db.Uuid
   deviceId    String?  @db.Uuid
@@ -423,6 +429,7 @@ model Charge {
   @@index([facilityId, seq])
   @@index([patientId])
   @@index([facilityId, createdAt])
+  @@index([coverageId])
 }
 
 /// Money received or a fee waived. Append-only: cancelled by a record with voidsId.
@@ -845,4 +852,92 @@ model LoginThrottle {
   updatedAt   DateTime
 
   @@index([updatedAt])
+}
+
+/// An insurer the facility works with (dashboard-managed, synced to tablets).
+model Insurer {
+  id              String   @id @db.Uuid
+  facilityId      String   @db.Uuid
+  code            String
+  name            String
+  coveragePercent Int
+  active          Boolean  @default(true)
+  updatedAt       DateTime
+  seq             BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, code])
+  @@index([facilityId, seq])
+}
+
+/// A patient's insurance (last write wins).
+model Coverage {
+  id              String   @id @db.Uuid
+  facilityId      String   @db.Uuid
+  patientId       String   @db.Uuid
+  insurerId       String   @db.Uuid
+  memberNumber    String
+  holderName      String?
+  relation        String   @default("self")
+  coveragePercent Int?
+  validUntil      String?
+  active          Boolean  @default(true)
+  createdAt       DateTime
+  createdBy       String   @db.Uuid
+  updatedAt       DateTime
+  updatedBy       String   @db.Uuid
+  deviceId        String?  @db.Uuid
+  receivedAt      DateTime @default(now())
+  seq             BigInt   @default(0)
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, seq])
+  @@index([patientId])
+  @@index([insurerId])
+}
+
+/// A claim sent to an insurer for a period: its lines are frozen when it is made (dashboard only).
+model Claim {
+  id          String      @id @db.Uuid
+  facilityId  String      @db.Uuid
+  insurerId   String      @db.Uuid
+  period      String
+  status      String      @default("draft")
+  total       Int
+  claimed     Int
+  paidAmount  Int?
+  reference   String?
+  note        String?
+  createdAt   DateTime    @default(now())
+  submittedAt DateTime?
+  paidAt      DateTime?
+
+  facility Facility    @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  lines    ClaimLine[]
+
+  @@index([facilityId, insurerId, period])
+}
+
+model ClaimLine {
+  id           String   @id @db.Uuid
+  claimId      String   @db.Uuid
+  chargeId     String   @db.Uuid
+  patientId    String   @db.Uuid
+  coverageId   String   @db.Uuid
+  memberNumber String
+  date         DateTime
+  code         String
+  description  String
+  quantity     Int
+  amount       Int
+  insurerShare Int
+  rejected     Boolean  @default(false)
+  rejectReason String?
+
+  claim Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@unique([chargeId])
+  @@index([claimId])
 }

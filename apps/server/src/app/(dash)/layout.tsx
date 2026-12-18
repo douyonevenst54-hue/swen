@@ -42,6 +42,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           <Link href="/reports">{t("report.nav")}</Link>
           <Link href="/inventory">{t("dash.inventory")}</Link>
           <Link href="/billing">{t("dash.nav.billing")}</Link>
+          <Link href="/insurance">{t("dash.ins.title")}</Link>
           <Link href="/trace">{t("dash.trace")}</Link>
           <Link href="/labels">{t("dash.labels")}</Link>
           <Link href="/admin">{t("dash.admin")}</Link>

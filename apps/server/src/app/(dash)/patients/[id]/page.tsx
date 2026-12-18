@@ -17,7 +17,7 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
 
   const patient = await db().patient.findFirst({ where: { id, facilityId: facility.id } });
   if (!patient) notFound();
-  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements, labOrders, labResults, stays, deathRow, legalRows] = await Promise.all([
+  const [observations, escalations, names, equipment, devices, visits, charges, payments, prescriptions, rxMovements, labOrders, labResults, stays, deathRow, legalRows, coverages] = await Promise.all([
     db().observation.findMany({ where: { patientId: id }, orderBy: { recordedAt: "desc" }, take: 200 }),
     db().escalation.findMany({ where: { patientId: id }, orderBy: { at: "desc" } }),
     staffNames(db(), facility.id),
@@ -33,7 +33,9 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
     db().admission.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { admittedAt: "desc" } }),
     db().death.findFirst({ where: { patientId: id, facilityId: facility.id } }),
     db().legalCase.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { openedAt: "desc" } }),
+    db().coverage.findMany({ where: { patientId: id, facilityId: facility.id }, orderBy: { updatedAt: "desc" } }),
   ]);
+  const insurerNames = new Map((await db().insurer.findMany({ where: { facilityId: facility.id, id: { in: coverages.map((c) => c.insurerId) } } })).map((i) => [i.id, i]));
   const labLatest = latestResults(labResults.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })));
   const labShow = (code: string, value: string, unit: string | null) => {
     const test = labTest(code);
@@ -314,6 +316,20 @@ export default async function PatientPage({ params }: { params: Promise<{ id: st
           </div>
         )}
       </Section>
+
+      {coverages.length > 0 && (
+        <Section title={t("ins.title")}>
+          <ul>
+            {coverages.map((c) => (
+              <li key={c.id} className={c.active ? undefined : "muted"}>
+                {insurerNames.get(c.insurerId)?.name ?? "?"} · {c.memberNumber} · {c.coveragePercent ?? insurerNames.get(c.insurerId)?.coveragePercent ?? 0} %
+                {c.validUntil ? ` · ${t("ins.validUntil")} ${c.validUntil}` : ""}
+                {!c.active && ` · ${t("dash.deactivate")}`}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title={t("bill.title")}>
         {charges.length === 0 && payments.length === 0 ? (

@@ -87,6 +87,12 @@ async function main() {
   }
   console.log(`Prices: ${PRICES.length} (examples, change them on the dashboard)`);
 
+  // One example insurer (80 % of each charge) so insurance can be tried; replace it with the real ones on the dashboard.
+  if (!(await db.insurer.findFirst({ where: { facilityId: facility.id, code: "ASIRANS-DEMO" } }))) {
+    await db.insurer.create({ data: { id: randomUUID(), facilityId: facility.id, code: "ASIRANS-DEMO", name: "Asirans Demo", coveragePercent: 80, updatedAt: new Date() } });
+  }
+  console.log("Insurer: Asirans Demo (80 %, example)");
+
   const { code, expiresAt } = await createSetupCode(db as never, facility.id);
   console.log(`\nDevice setup code: ${code}  (expires ${expiresAt.toISOString()})`);
 }
