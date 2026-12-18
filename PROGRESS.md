@@ -198,3 +198,16 @@ Branch `claude/billing-basics`, built on top of `claude/tender-fermi-57riik` (Ne
 **Question for the owner.** Are the thresholds right (5 per IP / 30 global per 15 min, 15 min lock)? The global lock still lets someone with many addresses lock the supervisor out for 15 min at a time; the numbers are constants at the top of `login-throttle.ts`.
 
 **Migration:** `20261218000000_login_throttle` (one new table).
+
+## 2026-12-17 — Appointments; fix a race in the login brake
+
+**What changed.**
+- **Appointments** on the tablet: "Pran randevou" on the patient page (reception, nurses, doctors, supervisors): day, time, service (starting on the service last used at the front desk), note; shows how many appointments the day and the time slot already have; one appointment per patient per day (a second one shows the existing one instead). **Randevou** screen (menu for reception and supervisors): any day, with the day's tally (booked / came / did not come / cancelled) and, per appointment, **Li rive** (arrived: joins the queue and the consultation is charged exactly like a walk-in), **Pa vini** (no-show, once its time has passed), **Anile**, and **Bay lòt randevou** after a no-show. New visit status `missed` (booked → missed; missed → arrived late or booked again). The appointments strip on the queue also charges on arrival and can mark a no-show; a walk-in check-in for someone booked today uses the booking (counted as kept). Doctors can set a **follow-up date** in the consultation. The patient page lists the next appointments.
+- Dashboard **Randevou** page: today, no-shows today, the next 14 days at a glance (click a day for its list with phone numbers), no-show rate over 30 days.
+- **Fix (from PR #12, login brake)**: two wrong passwords at the same moment could both try to create the counter row and one crashed (duplicate key) — the row is now created atomically. The parallel test that caught it passes repeatedly.
+
+**Waiting for Jhon.** SMS/WhatsApp appointment reminders need a messaging account (same as the alerts).
+
+**Verification.** core (status moves, day tally, no-show rate), tablet tests (one booking per day, day and upcoming lists, arrival joins the queue and charges, no-show then late arrival, walk-in already in the queue closes the booking without a second charge), full UI flow twice against a running server (reception books for tomorrow from the patient page, sees it on the day list without an "arrived" button before the day, cancels it), dashboard page checked in a browser.
+
+No migration (the visit status is stored as text).

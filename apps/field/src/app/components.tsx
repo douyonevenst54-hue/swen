@@ -65,7 +65,7 @@ export function TopBar({ title, sub, backTo, actions }: { title: string; sub?: s
   );
 }
 
-export function BottomNav({ current }: { current: "queue" | "ward" | "inventory" | "cashier" | "pharmacy" | "surveillance" | "lab" | "settings" }) {
+export function BottomNav({ current }: { current: "queue" | "ward" | "inventory" | "cashier" | "pharmacy" | "surveillance" | "lab" | "appointments" | "settings" }) {
   const { t, lock } = useApp();
   const role = useSession().staff.role;
   // Each role sees its own work: money for the cash desk, the ward for clinicians.
@@ -87,6 +87,7 @@ export function BottomNav({ current }: { current: "queue" | "ward" | "inventory"
     <nav className="bottomnav">
       {item("queue", "/queue", t("nav.queue"), svg("M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"))}
       {clinical && item("ward", "/ward", t("nav.ward"), svg("M3 12h4l3-7 4 14 3-7h4"))}
+      {(role === "reception" || role === "supervisor") && item("appointments", "/appointments", t("nav.appointments"), svg("M7 3v3M17 3v3M4 8h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"))}
       {pharmacy && item("pharmacy", "/pharmacy", t("nav.pharmacy"), svg("M10 3h4v4h4v4h-4v4h-4v-4H6V7h4zM5 21h14"))}
       {(role === "doctor" || role === "focal") && item("surveillance", "/surveillance", t("nav.surveillance"), svg("M12 3l9 16H3zM12 10v4M12 17h.01"))}
       {(role === "lab" || role === "nurse") && item("lab", "/lab", t("nav.lab"), svg("M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3M7 15h10"))}

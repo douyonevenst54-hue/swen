@@ -6,6 +6,7 @@ import { go } from "../app/router";
 import { useApp, useSession } from "../app/store";
 import { addNote, allergiesFor, diagnosesFor, notesFor } from "../lib/clinical";
 import type { AdmissionRow } from "../lib/db";
+import { arrive, markMissed } from "../lib/appointments";
 import {
   ADMIT_ROLES,
   admissionsFor,
@@ -822,8 +823,13 @@ export function AppointmentsToday() {
   if (!rows.length) return null;
   return (
     <section className="queue-group">
-      <h2>
-        {t("appt.today")} <span className="muted">({rows.length})</span>
+      <h2 className="row-between">
+        <span>
+          {t("appt.today")} <span className="muted">({rows.length})</span>
+        </span>
+        <a className="link-button" href="#/appointments">
+          {t("appt.all")}
+        </a>
       </h2>
       <ul className="queue-list">
         {rows.map(({ v, p }) => (
@@ -839,12 +845,23 @@ export function AppointmentsToday() {
               <button
                 className="btn btn-primary small"
                 onClick={async () => {
-                  await updateVisit(session, v.id, { status: "waiting" });
+                  await arrive(session, v);
                   changed();
                 }}
               >
                 {t("appt.arrived")}
               </button>
+              {Date.parse(v.scheduledFor!) < Date.now() - 60 * 60_000 && (
+                <button
+                  className="btn btn-quiet small"
+                  onClick={async () => {
+                    await markMissed(session, v.id);
+                    changed();
+                  }}
+                >
+                  {t("appt.missed")}
+                </button>
+              )}
             </div>
           </li>
         ))}

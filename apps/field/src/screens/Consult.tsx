@@ -13,7 +13,8 @@ import { SignsPicker } from "./Surveillance";
 import { LabOrderPicker, VisitResults } from "./Lab";
 import { orderTests, type OrderInput } from "../lib/lab";
 import { ADMIT_ROLES } from "../lib/inpatient";
-import { syndromeTrigger, type SyndromeKey } from "@swen/core";
+import { book } from "../lib/appointments";
+import { localDay, syndromeTrigger, type SyndromeKey } from "@swen/core";
 
 type Draft = DiagnosisInput & { key: string; notifiable?: boolean };
 
@@ -34,6 +35,7 @@ export function Consult({ visitId }: { visitId: string }) {
   const [rx, setRx] = useState<RxDraft[]>([]);
   const [signs, setSigns] = useState<SyndromeKey[]>([]);
   const [tests, setTests] = useState<OrderInput[]>([]);
+  const [follow, setFollow] = useState({ day: "", time: "09:00" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,6 +92,7 @@ export function Consult({ visitId }: { visitId: string }) {
       ]);
       await addPrescriptions(session, visit.patientId, visit.id, rx);
       await orderTests(session, visit.patientId, visit.id, tests);
+      if (follow.day) await book(session, visit.patientId, { scheduledFor: new Date(`${follow.day}T${follow.time || "09:00"}`).toISOString(), service: visit.service, note: t("appt.followUpNote") });
       if (finish) await updateVisit(session, visit.id, { status: "done" });
       else if (visit.status === "waiting" || visit.status === "triaged") await updateVisit(session, visit.id, { status: "consulting" });
       changed();
@@ -171,6 +174,15 @@ export function Consult({ visitId }: { visitId: string }) {
           <SignsPicker signs={signs} setSigns={setSigns} />
 
           <PrescriptionEditor drafts={rx} setDrafts={setRx} allergies={allergies} />
+
+          <div className="grid-2">
+            <Field label={t("appt.followUp")} hint={t("common.optional")}>
+              <input type="date" value={follow.day} min={localDay(new Date())} onChange={(e) => setFollow({ ...follow, day: e.target.value })} />
+            </Field>
+            <Field label={t("appt.time")}>
+              <input type="time" value={follow.time} step={900} onChange={(e) => setFollow({ ...follow, time: e.target.value })} />
+            </Field>
+          </div>
 
           <Field label={t("consult.plan")}>
             <textarea rows={4} value={plan} onChange={(e) => setPlan(e.target.value)} maxLength={5000} />

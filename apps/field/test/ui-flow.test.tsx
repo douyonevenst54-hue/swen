@@ -669,6 +669,34 @@ suite("field app UI flow (Kreyòl)", () => {
     expect(screen.queryByText(/Kout bal|Kote bal antre/)).toBeNull();
     expect((await screen.findByText(/ANBA GAD · PNH Delmas/, {}, { timeout: 5000 })).closest("a")!.getAttribute("href")).toBeNull();
 
+    // ---- Reception books an appointment for tomorrow --------------------------------------------
+    act(() => {
+      window.location.hash = `#/patient/${deskPatientId}`;
+    });
+    await screen.findByRole("heading", { name: "Jan Batis Pyè" }, { timeout: 5000 });
+    fireEvent.click(await screen.findByRole("link", { name: "Pran randevou" }, { timeout: 5000 }));
+    const tomorrow = await waitFor(() => {
+      const el = screen.getByLabelText("Jou") as HTMLInputElement;
+      if (!el.value) throw new Error("no default day");
+      return el.value;
+    });
+    fireEvent.change(screen.getByLabelText("Lè"), { target: { value: "10:30" } });
+    typeInto(screen.getByLabelText(/^Nòt \(rezon/), "Retire rezilta");
+    // The services come from the price list.
+    await waitFor(() => expect(screen.getByLabelText("Sèvis").tagName).toBe("SELECT"));
+    fireEvent.click(screen.getByRole("button", { name: "Fikse randevou a" }));
+    const apptRow = await waitFor(() => {
+      const li = document.querySelector(`.queue-row a[href="#/patient/${deskPatientId}"]`)?.closest(".queue-row");
+      if (!li) throw new Error("not on the day list yet");
+      return li as HTMLElement;
+    }, { timeout: 5000 });
+    expect((screen.getByLabelText("Jou") as HTMLInputElement).value).toBe(tomorrow);
+    expect(apptRow.textContent).toMatch(/10:30/);
+    expect(apptRow.textContent).toMatch(/Randevou/);
+    expect(within(apptRow).queryByRole("button", { name: "Li rive" })).toBeNull(); // not before the day
+    fireEvent.click(within(apptRow).getByRole("button", { name: "Anile" }));
+    await waitFor(() => expect(document.querySelector(`.queue-row a[href="#/patient/${deskPatientId}"]`)?.closest(".queue-row")?.textContent).toMatch(/Anile$/), { timeout: 5000 });
+
     // ---- Death: not natural, so the body is held until the authorities clear it -----------------
     await switchTo(/Doktè Demo/, "222222");
     act(() => {

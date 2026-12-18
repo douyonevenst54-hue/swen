@@ -34,7 +34,8 @@ async function countFailure(db: Db, key: string, max: number, now: Date): Promis
   const windowMs = LOGIN_WINDOW_MINUTES * 60_000;
   await db.$transaction(async (tx) => {
     // Create the row if needed, then lock it so parallel failures all count.
-    await tx.loginThrottle.upsert({ where: { key }, create: { key, failures: 0, windowStart: now, updatedAt: now }, update: {} });
+    // Atomic: two failures at the same moment must not both try to create the row.
+    await tx.$executeRaw`INSERT INTO "LoginThrottle" ("key", "failures", "windowStart", "updatedAt") VALUES (${key}, 0, ${now}, ${now}) ON CONFLICT ("key") DO NOTHING`;
     await tx.$executeRaw`SELECT 1 FROM "LoginThrottle" WHERE "key" = ${key} FOR UPDATE`;
     const row = await tx.loginThrottle.findUniqueOrThrow({ where: { key } });
     const fresh = row.windowStart.getTime() <= now.getTime() - windowMs;

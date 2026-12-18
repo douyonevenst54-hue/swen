@@ -1,4 +1,5 @@
 import { SurveillanceBanner } from "./Surveillance";
+import { arrive } from "../lib/appointments";
 import { LabTags, useLabSummary } from "./Lab";
 import { AppointmentsToday } from "./Inpatient";
 import {
@@ -23,7 +24,7 @@ import type { VisitRow } from "../lib/db";
 import { chargeCheckIn, consultationServices } from "../lib/billing";
 import { DOCTOR_ROLES } from "../lib/clinical";
 import type { ServicePrice } from "@swen/core";
-import { checkIn, getPatient, lastVisitByPatient, listPatients, openVisitFor, searchPatients, updateVisit, visitsOn, type LocalPatient } from "../lib/repo";
+import { bookedOn, checkIn, getPatient, lastVisitByPatient, listPatients, openVisitFor, searchPatients, updateVisit, visitsOn, type LocalPatient } from "../lib/repo";
 
 const SERVICE_KEY = "swen.service";
 
@@ -332,9 +333,18 @@ function CheckInSheet({ patient, onClose, onDone }: { patient: LocalPatient; onC
     if (!service.trim()) return;
     setBusy(true);
     try {
-      const v = await checkIn(session, patient.id, { kind, service, chiefComplaint: complaint });
-      // The consultation goes on the bill. Payment is never asked for before care.
-      await chargeCheckIn(session, patient.id, v.id, service);
+      // A patient with an appointment today arrives on that appointment (it counts as kept, not as a no-show).
+      const booking = (await bookedOn(localDay(new Date()))).find((b) => b.patientId === patient.id);
+      let visitId: string;
+      if (booking) {
+        await updateVisit(session, booking.id, { kind, service: service.trim(), chiefComplaint: complaint.trim() || null });
+        visitId = (await arrive(session, { ...booking, service: service.trim() }))?.id ?? booking.id;
+      } else {
+        const v = await checkIn(session, patient.id, { kind, service, chiefComplaint: complaint });
+        // The consultation goes on the bill. Payment is never asked for before care.
+        await chargeCheckIn(session, patient.id, v.id, service);
+        visitId = v.id;
+      }
       try {
         localStorage.setItem(SERVICE_KEY, service.trim());
       } catch {
@@ -342,7 +352,7 @@ function CheckInSheet({ patient, onClose, onDone }: { patient: LocalPatient; onC
       }
       onDone();
       // Emergencies go straight to triage.
-      if (kind === "emergency") go(`/visit/${v.id}/triage`);
+      if (kind === "emergency") go(`/visit/${visitId}/triage`);
     } finally {
       setBusy(false);
     }

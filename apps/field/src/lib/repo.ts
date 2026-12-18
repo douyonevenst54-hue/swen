@@ -213,15 +213,28 @@ export async function checkIn(session: Session, patientId: string, input: CheckI
 }
 
 /** An appointment for later (status "booked"); it joins the queue when the patient arrives. */
-export async function bookVisit(session: Session, patientId: string, input: { scheduledFor: string; service: string; note?: string | null }, db: SwenDb = localDb()): Promise<Visit> {
+export async function bookVisit(session: Session, patientId: string, input: { scheduledFor: string; service: string; note?: string | null; kind?: Visit["kind"] }, db: SwenDb = localDb()): Promise<Visit> {
   const now = await nowIso(db);
   const v: Visit = {
-    id: crypto.randomUUID(), patientId, kind: "outpatient", service: input.service.trim(), status: "booked", scheduledFor: input.scheduledFor,
+    id: crypto.randomUUID(), patientId, kind: input.kind ?? "outpatient", service: input.service.trim(), status: "booked", scheduledFor: input.scheduledFor,
     arrivedAt: null, endedAt: null, triageColor: null, chiefComplaint: null, assignedTo: null, note: input.note?.trim() || null,
     createdAt: now, createdBy: session.staff.id, updatedAt: now, updatedBy: session.staff.id,
   };
   await db.visits.put({ ...v, dirty: 1 });
   return v;
+}
+
+/** Every appointment on a local day, whatever became of it (booked, arrived, missed, cancelled). */
+export async function appointmentsOn(day: string, db: SwenDb = localDb()): Promise<VisitRow[]> {
+  const rows = await db.visits.filter((v) => !!v.scheduledFor && localDay(v.scheduledFor) === day).toArray();
+  return rows.sort((a, b) => a.scheduledFor!.localeCompare(b.scheduledFor!));
+}
+
+/** A patient's appointments still to come (booked, from today on). */
+export async function upcomingFor(patientId: string, db: SwenDb = localDb(), now = new Date()): Promise<VisitRow[]> {
+  const today = localDay(now);
+  const rows = await db.visits.where("patientId").equals(patientId).filter((v) => v.status === "booked" && !!v.scheduledFor && localDay(v.scheduledFor) >= today).toArray();
+  return rows.sort((a, b) => a.scheduledFor!.localeCompare(b.scheduledFor!));
 }
 
 /** Appointments on a local day that have not turned into a visit yet. */
@@ -254,7 +267,7 @@ export async function getVisit(id: string, db: SwenDb = localDb()): Promise<Visi
 export async function updateVisit(
   session: Session,
   id: string,
-  change: { status?: VisitStatus; triageColor?: TriageColor | null; chiefComplaint?: string | null },
+  change: { status?: VisitStatus; triageColor?: TriageColor | null; chiefComplaint?: string | null; kind?: Visit["kind"]; service?: string; note?: string | null },
   db: SwenDb = localDb(),
 ): Promise<Visit | null> {
   const row = await db.visits.get(id);
@@ -269,6 +282,9 @@ export async function updateVisit(
     status,
     triageColor: change.triageColor !== undefined ? change.triageColor : v.triageColor,
     chiefComplaint: change.chiefComplaint !== undefined ? change.chiefComplaint?.trim() || null : v.chiefComplaint,
+    kind: change.kind ?? v.kind,
+    service: change.service?.trim() || v.service,
+    note: change.note !== undefined ? change.note?.trim() || null : v.note,
     endedAt: status === "done" || status === "left" ? (v.endedAt ?? now) : null,
     // An appointment becomes a visit when the patient arrives.
     arrivedAt: status === "waiting" && !v.arrivedAt ? now : v.arrivedAt,

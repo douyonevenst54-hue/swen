@@ -55,15 +55,44 @@ export function compareQueue(a: Visit, b: Visit): number {
 
 /** Allowed status changes; anything else is a mistake in the screen. */
 const NEXT: Record<VisitStatus, VisitStatus[]> = {
-  booked: ["waiting", "cancelled"],
+  booked: ["waiting", "cancelled", "missed"],
   waiting: ["triaged", "consulting", "left", "done"],
   triaged: ["consulting", "left", "done"],
   consulting: ["done", "triaged"],
   done: [],
   left: ["waiting"],
   cancelled: ["booked"],
+  // A no-show: the patient may still turn up later that day, or be booked again.
+  missed: ["waiting", "booked"],
 };
 
 export function canMove(from: VisitStatus, to: VisitStatus): boolean {
   return NEXT[from].includes(to);
+}
+
+export interface DaySchedule {
+  booked: number;
+  arrived: number;
+  missed: number;
+  cancelled: number;
+}
+
+/** What happened to a day's appointments (an appointment that became a visit counts as arrived). */
+export function scheduleSummary(visits: Pick<Visit, "status" | "scheduledFor">[]): DaySchedule {
+  const s: DaySchedule = { booked: 0, arrived: 0, missed: 0, cancelled: 0 };
+  for (const v of visits) {
+    if (!v.scheduledFor) continue;
+    if (v.status === "booked") s.booked++;
+    else if (v.status === "missed") s.missed++;
+    else if (v.status === "cancelled") s.cancelled++;
+    else s.arrived++;
+  }
+  return s;
+}
+
+/** Share of past appointments the patient did not come to (null when none were due). */
+export function noShowRate(visits: Pick<Visit, "status" | "scheduledFor">[], now: Date = new Date()): number | null {
+  const due = visits.filter((v) => v.scheduledFor && Date.parse(v.scheduledFor) < now.getTime() && v.status !== "cancelled" && v.status !== "booked");
+  if (!due.length) return null;
+  return due.filter((v) => v.status === "missed").length / due.length;
 }
