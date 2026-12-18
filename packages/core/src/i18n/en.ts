@@ -264,6 +264,7 @@ export const en = {
   "dash.when": "When",
   "dash.export": "Export CSV",
   "enroll.invalidCode": "This setup code is wrong or has expired.",
+  "enroll.tooMany": "Too many wrong codes from this network. Wait 15 minutes, then try again.",
   "unlock.staffInactive": "This account is deactivated. Ask your supervisor.",
   "sync.sessionExpired": "Lock and unlock again while online to sync.",
   "sync.waiting": "{n} records are waiting for related data from another device.",

@@ -797,7 +797,7 @@ export interface UnlockResponse {
 export interface ApiError {
   error: ApiErrorCode;
   message?: string;
-  /** For "locked_out": when the staff member may try again. */
+  /** For "locked_out" and "too_many_attempts": when the client may try again. */
   retryAt?: string;
 }
 
@@ -809,6 +809,7 @@ export type ApiErrorCode =
   | "session_expired"
   | "wrong_pin"
   | "locked_out"
+  | "too_many_attempts"
   | "staff_inactive"
   | "not_found"
   | "server_error";

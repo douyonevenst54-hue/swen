@@ -23,6 +23,7 @@ export function Enroll() {
     } catch (err) {
       if (err instanceof ApiError && err.offline) setError(t("enroll.needsInternet"));
       else if (err instanceof ApiError && err.code === "invalid_code") setError(t("enroll.invalidCode"));
+      else if (err instanceof ApiError && err.code === "too_many_attempts") setError(t("enroll.tooMany"));
       else setError(t("common.error", { message: (err as Error).message }));
     } finally {
       setBusy(false);

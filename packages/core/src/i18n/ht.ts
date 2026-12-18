@@ -270,6 +270,7 @@ export const ht: Record<MessageKey, string> = {
   "dash.when": "Kilè",
   "dash.export": "Ekspòte CSV",
   "enroll.invalidCode": "Kòd sa a pa bon oswa li ekspire.",
+  "enroll.tooMany": "Twòp kòd ki pa bon sou rezo sa a. Tann 15 minit, epi eseye ankò.",
   "unlock.staffInactive": "Kont sa a dezaktive. Pale ak sipèvizè w la.",
   "sync.sessionExpired": "Fèmen epi louvri ankò lè w gen entènèt pou senkronize.",
   "sync.waiting": "{n} done ap tann lòt done ki soti sou yon lòt aparèy.",
