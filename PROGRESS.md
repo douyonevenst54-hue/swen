@@ -253,3 +253,12 @@ No migration (uses the existing LoginThrottle table).
 - The login also refuses a weak password (defence in depth).
 
 **Verification.** Unit tests; locally a server started with a short ADMIN_PASSWORD logs the problem and returns 500 without details; a normal start works; a production build with a short password fails with the message, a correct one and a normal build pass; full suites and the UI flow.
+
+## 2026-12-17 — Translated error and not-found pages (production-readiness item 7)
+
+**What changed.** The dashboard no longer shows Next's default English error pages.
+- **Error inside a page** (`app/(dash)/error.tsx`, and `app/error.tsx` for pages outside the dashboard): "Gen yon pwoblèm" with a short explanation (nothing entered on the tablets is lost; try again, then tell the supervisor), **Try again** and **Back to the summary**, in the chosen language, keeping the dashboard menu. It never shows the error message, only Next's reference number, which matches the entry in the server log.
+- **Root failure** (`app/global-error.tsx`): the same message in Kreyòl, French and English, since the chosen language is unknown there.
+- **Unknown page** (`app/not-found.tsx`): "Paj la pa egziste" with a link back, in the chosen language.
+
+**Verification.** In a browser against a build with a temporary page that throws a message marked secret: status 500, the dashboard menu stays, Kreyòl text and reference shown, the secret message is absent from the page and present in the server log; French after switching language; an unknown address gives 404 with the French page. The temporary page was removed before committing. Full suites pass.
