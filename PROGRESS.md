@@ -238,3 +238,13 @@ No migration (the visit status is stored as text).
 **Verification.** New server tests (enroll lock per network and overall, success clears the count, cabinet lock per network only, entry points counted apart) plus the existing login tests; HTTP check against a running build (the 11th wrong code from one network gets 429 while another network still gets a normal answer; the 21st bad cabinet token gets 429); full suites and the UI flow.
 
 No migration (uses the existing LoginThrottle table).
+
+## 2026-12-17 — Missing or weak secrets stop the server at start (production-readiness item 6)
+
+**What changed.**
+- `src/lib/env-check.ts` checks every setting: DATABASE_URL set; ADMIN_PASSWORD set, not the `.env.example` value, at least 12 characters; SESSION_SECRET at least 32 characters; KEY_ENCRYPTION_KEY 32 bytes in base64; STAFF_SESSION_DAYS a positive number if set. Messages name the setting, never its value.
+- **At start** (`src/instrumentation.ts`): with any problem the server logs the list and refuses to serve (every request gets a bare 500 that shows nothing).
+- **At deploy:** a Vercel *production* build runs the same check (in `next.config.ts`) and fails with the list, so the live version keeps running instead of being replaced by one that cannot start. The secrets are set for Production only and marked sensitive, so I could not see them; if this build fails on Vercel, the fix is in Vercel → Settings → Environment Variables, and the site stays up meanwhile.
+- The login also refuses a weak password (defence in depth).
+
+**Verification.** Unit tests; locally a server started with a short ADMIN_PASSWORD logs the problem and returns 500 without details; a normal start works; a production build with a short password fails with the message, a correct one and a normal build pass; full suites and the UI flow.
